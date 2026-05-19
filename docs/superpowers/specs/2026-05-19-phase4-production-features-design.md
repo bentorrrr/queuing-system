@@ -80,10 +80,14 @@ Stage 2 — runner (node:20-alpine)
   ├── Copy packages/shared/dist + package.json
   ├── Copy services/<name>/dist + package.json
   ├── Copy Prisma generated client (Prisma services only)
+  ├── Copy prisma/ directory — schema + migration files (Prisma services only)
   ├── ARG GIT_SHA → ENV GIT_SHA (baked in at build time)
   ├── EXPOSE <port>
-  └── CMD ["node", "services/<name>/dist/index.js"]
+  └── CMD: run `prisma migrate deploy` then `node services/<name>/dist/index.js` (Prisma services)
+        plain `node services/<name>/dist/index.js` (notification-service)
 ```
+
+**Why migrations in the runner:** `prisma migrate deploy` applies any pending SQL migrations against the live database at startup. Without it, the schema doesn't exist and the service crashes immediately. The `prisma/` directory (schema + migration files) must be present in the runner image for this to work.
 
 ### Frontend
 
@@ -117,7 +121,21 @@ docker compose up --build
 
 Falls back to `"unknown"` if the env var is not set.
 
-Services declare `depends_on` with `condition: service_healthy` for RabbitMQ and PostgreSQL.
+Each service also gets:
+- `depends_on` with `condition: service_healthy` for RabbitMQ and PostgreSQL
+- `environment: DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:-}` so the Discord alert env var reaches containers
+- A `healthcheck:` block hitting `GET /health` so `docker compose ps` reports all services as `Up (healthy)`:
+
+```yaml
+healthcheck:
+  test: ["CMD", "wget", "-qO-", "http://localhost:<port>/health"]
+  interval: 10s
+  timeout: 5s
+  retries: 5
+  start_period: 15s
+```
+
+`wget` is used instead of `curl` because `node:20-alpine` includes it by default.
 
 ---
 
