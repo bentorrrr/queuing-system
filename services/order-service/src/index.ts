@@ -5,6 +5,7 @@ import type { BaseEvent } from '@queuing/shared';
 import { db } from './db.js';
 import { ordersPlugin } from './routes/orders.js';
 import { eventsPlugin } from './routes/events.js';
+import { adminPlugin } from './routes/admin.js';
 import { pushToOrder, pushToAll } from './sse.js';
 
 const PORT = parseInt(process.env['PORT'] ?? '3000', 10);
@@ -28,6 +29,7 @@ async function main() {
   // Register routes
   app.register(ordersPlugin(channel));
   app.register(eventsPlugin());
+  app.register(adminPlugin(channel));
 
   // Health check
   app.get('/health', async () => ({ status: 'ok', service: 'order-service' }));
