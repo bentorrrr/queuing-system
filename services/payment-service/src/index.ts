@@ -6,6 +6,7 @@ import {
   createEvent,
   EXCHANGE,
   ROUTING_KEYS,
+  orderCreatedEventSchema,
 } from '@queuing/shared';
 import type { OrderCreatedEvent, PaymentCompletedEvent, PaymentFailedEvent } from '@queuing/shared';
 import { db } from './db.js';
@@ -20,7 +21,16 @@ async function main() {
     },
   });
 
-  const { channel } = await connectRabbitMQ(RABBITMQ_URL);
+  const { connection, channel } = await connectRabbitMQ(RABBITMQ_URL);
+
+  connection.on('error', (err) => {
+    app.log.error({ err }, 'RabbitMQ connection error — restarting');
+    process.exit(1);
+  });
+  connection.on('close', () => {
+    app.log.error('RabbitMQ connection closed unexpectedly — restarting');
+    process.exit(1);
+  });
 
   app.get('/health', async (_, reply) => {
     const [dbResult, mqResult] = await Promise.allSettled([
@@ -44,7 +54,7 @@ async function main() {
     'payment-queue',
     EXCHANGE,
     [ROUTING_KEYS.ORDER_CREATED],
-    async (event, ack, nack) => {
+    async (event, ack) => {
       const log = app.log.child({ correlationId: event.correlationId, orderId: event.data.orderId });
       try {
         // Idempotency check
@@ -105,10 +115,11 @@ async function main() {
 
         ack();
       } catch (err) {
-        app.log.error({ err }, 'payment processing error');
+        log.error({ err }, 'payment processing error');
         throw err;
       }
     },
+    orderCreatedEventSchema,
   );
 
   await app.listen({ port: 3001, host: '0.0.0.0' });

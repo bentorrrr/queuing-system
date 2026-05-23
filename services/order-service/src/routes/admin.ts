@@ -91,7 +91,14 @@ export function adminPlugin(channel: Channel): FastifyPluginAsync {
     }, async (request, reply) => {
       const { queue } = request.body;
 
-      const msg = await channel.get(queue, { noAck: false });
+      let msg: Awaited<ReturnType<typeof channel.get>>;
+      try {
+        msg = await channel.get(queue, { noAck: false });
+      } catch {
+        // Queue doesn't exist yet (no messages have ever dead-lettered there)
+        return reply.send({ retried: false });
+      }
+
       if (!msg) {
         return reply.send({ retried: false });
       }

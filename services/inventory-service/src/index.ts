@@ -6,6 +6,8 @@ import {
   createEvent,
   EXCHANGE,
   ROUTING_KEYS,
+  orderCreatedEventSchema,
+  paymentEventSchema,
 } from '@queuing/shared';
 import type {
   OrderCreatedEvent,
@@ -26,7 +28,16 @@ async function main() {
     },
   });
 
-  const { channel } = await connectRabbitMQ(RABBITMQ_URL);
+  const { connection, channel } = await connectRabbitMQ(RABBITMQ_URL);
+
+  connection.on('error', (err) => {
+    app.log.error({ err }, 'RabbitMQ connection error — restarting');
+    process.exit(1);
+  });
+  connection.on('close', () => {
+    app.log.error('RabbitMQ connection closed unexpectedly — restarting');
+    process.exit(1);
+  });
 
   app.get('/health', async (_, reply) => {
     const [dbResult, mqResult] = await Promise.allSettled([
@@ -51,7 +62,7 @@ async function main() {
     'inventory-order-queue',
     EXCHANGE,
     [ROUTING_KEYS.ORDER_CREATED],
-    async (event, ack, nack) => {
+    async (event, ack) => {
       const log = app.log.child({ correlationId: event.correlationId, orderId: event.data.orderId });
       try {
         const existing = await db.stockReservation.findUnique({
@@ -108,10 +119,11 @@ async function main() {
         log.info({ items: event.data.items.length }, 'stock reserved');
         ack();
       } catch (err) {
-        app.log.error({ err }, 'reservation error');
+        log.error({ err }, 'reservation error');
         throw err;
       }
     },
+    orderCreatedEventSchema,
   );
 
   // Handle payment.completed and payment.failed → confirm or release reservation
@@ -120,7 +132,7 @@ async function main() {
     'inventory-payment-queue',
     EXCHANGE,
     [ROUTING_KEYS.PAYMENT_COMPLETED, ROUTING_KEYS.PAYMENT_FAILED],
-    async (event, ack, nack) => {
+    async (event, ack) => {
       const log = app.log.child({ correlationId: event.correlationId, orderId: event.data.orderId });
       try {
         const reservation = await db.stockReservation.findUnique({
@@ -177,10 +189,11 @@ async function main() {
 
         ack();
       } catch (err) {
-        app.log.error({ err }, 'inventory payment handler error');
+        log.error({ err }, 'inventory payment handler error');
         throw err;
       }
     },
+    paymentEventSchema,
   );
 
   await app.listen({ port: 3002, host: '0.0.0.0' });

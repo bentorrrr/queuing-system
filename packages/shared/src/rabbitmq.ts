@@ -1,4 +1,5 @@
 import amqplib, { type Channel, type ChannelModel } from 'amqplib';
+import { z } from 'zod';
 import { EXCHANGE } from './events.js';
 
 const DLQ_EXCHANGE = 'dlq';
@@ -20,7 +21,6 @@ export async function connectRabbitMQ(
       await new Promise((resolve) => setTimeout(resolve, delayMs));
     }
   }
-  // Unreachable — satisfies TypeScript exhaustiveness
   throw new Error('Failed to connect to RabbitMQ');
 }
 
@@ -61,7 +61,8 @@ export async function consumeEvent<T>(
   queue: string,
   exchange: string,
   routingKeys: string[],
-  handler: (payload: T, ack: () => void, nack: (requeue: boolean) => void) => Promise<void>,
+  handler: (payload: T, ack: () => void) => Promise<void>,
+  schema?: z.ZodType<T>,
 ): Promise<void> {
   // Assert DLQ infrastructure (idempotent — safe to call per consumer)
   await channel.assertExchange(DLQ_EXCHANGE, 'direct', { durable: true });
@@ -90,21 +91,47 @@ export async function consumeEvent<T>(
       const ack = () => channel.ack(msg);
       const nack = (requeue: boolean) => channel.nack(msg, false, requeue);
 
+      // Phase 1: parse + validate — bad JSON or schema mismatch → immediate DLQ, no retries
+      let payload: T;
       try {
-        const payload = JSON.parse(msg.content.toString()) as T;
-        await handler(payload, ack, nack);
+        const raw: unknown = JSON.parse(msg.content.toString());
+        if (schema) {
+          const result = schema.safeParse(raw);
+          if (!result.success) {
+            let orderId = 'unknown';
+            let correlationId = 'unknown';
+            try {
+              const obj = raw as Record<string, unknown>;
+              orderId = String((obj['data'] as Record<string, unknown>)?.['orderId'] ?? 'unknown');
+              correlationId = String(obj['correlationId'] ?? 'unknown');
+            } catch { /* raw may not be an object */ }
+            await sendDiscordAlert(queue, msg.fields.routingKey, orderId, correlationId);
+            nack(false);
+            return;
+          }
+          payload = result.data;
+        } else {
+          payload = raw as T;
+        }
+      } catch {
+        // Invalid JSON — dead-letter immediately
+        nack(false);
+        return;
+      }
+
+      // Phase 2: handler errors → retry / DLQ
+      try {
+        await handler(payload, ack);
       } catch {
         const retryCount = (msg.properties.headers?.['x-retry-count'] as number) ?? 0;
 
         if (retryCount + 1 >= MAX_RETRIES) {
-          // Third attempt exhausted — send Discord alert and dead-letter
-          const raw = JSON.parse(msg.content.toString()) as Record<string, unknown>;
-          const orderId = String((raw?.['data'] as Record<string, unknown>)?.['orderId'] ?? 'unknown');
-          const correlationId = String(raw?.['correlationId'] ?? 'unknown');
+          const obj = payload as Record<string, unknown>;
+          const orderId = String((obj['data'] as Record<string, unknown>)?.['orderId'] ?? 'unknown');
+          const correlationId = String(obj['correlationId'] ?? 'unknown');
           await sendDiscordAlert(queue, msg.fields.routingKey, orderId, correlationId);
-          nack(false); // x-dead-letter-exchange routes this to dlqQueue
+          nack(false);
         } else {
-          // Retry: ack + republish with incremented count
           channel.publish(exchange, msg.fields.routingKey, msg.content, {
             persistent: true,
             headers: {

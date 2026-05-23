@@ -30,7 +30,8 @@ export function removeGlobalClient(res: ServerResponse): void {
 }
 
 function writeSSE(res: ServerResponse, event: unknown): void {
-  res.write(`event: status_update\ndata: ${JSON.stringify(event)}\n\n`);
+  const type = (event as { type?: string }).type ?? 'status_update';
+  res.write(`event: ${type}\ndata: ${JSON.stringify(event)}\n\n`);
 }
 
 export function pushToOrder(orderId: string, event: unknown): void {

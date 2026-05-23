@@ -2,7 +2,7 @@ import Fastify from 'fastify';
 import cors from '@fastify/cors';
 import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
-import { connectRabbitMQ, consumeEvent, EXCHANGE, ROUTING_KEYS } from '@queuing/shared';
+import { connectRabbitMQ, consumeEvent, EXCHANGE, ROUTING_KEYS, baseEventSchema } from '@queuing/shared';
 import type { BaseEvent } from '@queuing/shared';
 import { db } from './db.js';
 import { ordersPlugin } from './routes/orders.js';
@@ -62,12 +62,21 @@ async function main() {
   });
 
   // Connect RabbitMQ
-  const { channel } = await connectRabbitMQ(RABBITMQ_URL);
+  const { connection, channel } = await connectRabbitMQ(RABBITMQ_URL);
+
+  connection.on('error', (err) => {
+    app.log.error({ err }, 'RabbitMQ connection error — restarting');
+    process.exit(1);
+  });
+  connection.on('close', () => {
+    app.log.error('RabbitMQ connection closed unexpectedly — restarting');
+    process.exit(1);
+  });
 
   // Register routes
-  app.register(ordersPlugin(channel));
-  app.register(eventsPlugin());
-  app.register(adminPlugin(channel));
+  await app.register(ordersPlugin(channel));
+  await app.register(eventsPlugin());
+  await app.register(adminPlugin(channel));
 
   // Health check
   app.get('/health', {
@@ -113,7 +122,7 @@ async function main() {
   });
 
   // Consume status events from other services → update order status + push SSE
-  const STATUS_MAP: Record<string, string> = {
+  const STATUS_MAP: Partial<Record<string, import('./generated/prisma/index.js').OrderStatus>> = {
     [ROUTING_KEYS.INVENTORY_RESERVED]: 'CONFIRMED',
     [ROUTING_KEYS.PAYMENT_COMPLETED]: 'PAID',
     [ROUTING_KEYS.PAYMENT_FAILED]: 'FAILED',
@@ -138,8 +147,7 @@ async function main() {
         if (newStatus) {
           await db.order.update({
             where: { id: orderId },
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            data: { status: newStatus as any },
+            data: { status: newStatus },
           });
         }
 
@@ -151,6 +159,7 @@ async function main() {
         throw err;
       }
     },
+    baseEventSchema,
   );
 
   await app.listen({ port: PORT, host: '0.0.0.0' });
