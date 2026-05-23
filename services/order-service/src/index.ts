@@ -50,25 +50,21 @@ async function main() {
       ROUTING_KEYS.INVENTORY_RESERVED,
       ROUTING_KEYS.INVENTORY_RELEASED,
     ],
-    async (event, ack, nack) => {
-      try {
-        const orderId = (event.data as { orderId: string }).orderId;
-        const newStatus = STATUS_MAP[event.type];
+    async (event, ack) => {
+      const orderId = (event.data as { orderId: string }).orderId;
+      const newStatus = STATUS_MAP[event.type];
 
-        if (newStatus) {
-          await db.order.update({
-            where: { id: orderId },
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            data: { status: newStatus as any },
-          });
-        }
-
-        pushToOrder(orderId, event);
-        pushToAll(event);
-        ack();
-      } catch {
-        nack(false);
+      if (newStatus) {
+        await db.order.update({
+          where: { id: orderId },
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          data: { status: newStatus as any },
+        });
       }
+
+      pushToOrder(orderId, event);
+      pushToAll(event);
+      ack();
     },
   );
 

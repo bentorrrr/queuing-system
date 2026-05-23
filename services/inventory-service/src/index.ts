@@ -94,7 +94,7 @@ async function main() {
         ack();
       } catch (err) {
         app.log.error({ err }, 'reservation error');
-        nack(false);
+        throw err;
       }
     },
   );
@@ -163,7 +163,7 @@ async function main() {
         ack();
       } catch (err) {
         app.log.error({ err }, 'inventory payment handler error');
-        nack(false);
+        throw err;
       }
     },
   );

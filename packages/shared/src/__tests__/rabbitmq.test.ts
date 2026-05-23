@@ -15,6 +15,7 @@ const mockConnect = vi.mocked(amqplib.connect);
 const fakeChannel = {
   assertExchange: vi.fn().mockResolvedValue(undefined),
   assertQueue: vi.fn().mockResolvedValue(undefined),
+  bindQueue: vi.fn().mockResolvedValue(undefined),
   prefetch: vi.fn(),
   consume: vi.fn(),
 } as any;

@@ -55,7 +55,7 @@ async function main() {
         ack();
       } catch (err) {
         app.log.error({ err }, 'notification error');
-        nack(false);
+        throw err;
       }
     },
   );

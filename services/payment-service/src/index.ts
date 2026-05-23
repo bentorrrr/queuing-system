@@ -91,7 +91,7 @@ async function main() {
         ack();
       } catch (err) {
         app.log.error({ err }, 'payment processing error');
-        nack(false);
+        throw err;
       }
     },
   );
