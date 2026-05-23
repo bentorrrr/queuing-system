@@ -8,7 +8,7 @@ vi.mock('amqplib', () => ({
 }));
 
 import amqplib from 'amqplib';
-import { connectRabbitMQ } from '../rabbitmq';
+import { connectRabbitMQ, consumeEvent } from '../rabbitmq';
 
 const mockConnect = vi.mocked(amqplib.connect);
 
@@ -17,7 +17,10 @@ const fakeChannel = {
   assertQueue: vi.fn().mockResolvedValue(undefined),
   bindQueue: vi.fn().mockResolvedValue(undefined),
   prefetch: vi.fn(),
-  consume: vi.fn(),
+  consume: vi.fn().mockResolvedValue(undefined),
+  ack: vi.fn(),
+  nack: vi.fn(),
+  publish: vi.fn(),
 } as any;
 
 const fakeConnection = {
@@ -73,5 +76,226 @@ describe('connectRabbitMQ retry logic', () => {
     await connectRabbitMQ(url, { retries: 3, delayMs: 0 });
 
     expect(mockConnect).toHaveBeenCalledWith(url);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+function makeFakeMsg(overrides: {
+  content?: object;
+  routingKey?: string;
+  retryCount?: number;
+}) {
+  const content = overrides.content ?? {
+    type: 'order.created',
+    correlationId: 'cor-1',
+    data: { orderId: 'ord-1' },
+  };
+  return {
+    content: Buffer.from(JSON.stringify(content)),
+    fields: { routingKey: overrides.routingKey ?? 'order.created' },
+    properties: {
+      headers:
+        overrides.retryCount !== undefined
+          ? { 'x-retry-count': overrides.retryCount }
+          : {},
+    },
+  };
+}
+
+async function getConsumeCallback(channel: typeof fakeChannel) {
+  // consume() is the last call made by consumeEvent; grab its message callback
+  return channel.consume.mock.calls[channel.consume.mock.calls.length - 1][1] as (
+    msg: ReturnType<typeof makeFakeMsg>,
+  ) => Promise<void>;
+}
+
+// ---------------------------------------------------------------------------
+// consumeEvent tests
+// ---------------------------------------------------------------------------
+
+describe('consumeEvent', () => {
+  const QUEUE = 'payment-queue';
+  const EXCHANGE = 'order-events';
+  const ROUTING_KEYS = ['order.created'];
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    fakeChannel.consume.mockResolvedValue(undefined);
+    fakeChannel.assertExchange.mockResolvedValue(undefined);
+    fakeChannel.assertQueue.mockResolvedValue(undefined);
+    fakeChannel.bindQueue.mockResolvedValue(undefined);
+    vi.stubEnv('DISCORD_WEBHOOK_URL', '');
+    // Reset global fetch mock
+    vi.unstubAllGlobals();
+  });
+
+  describe('DLQ infrastructure setup', () => {
+    it('asserts the dlq direct exchange', async () => {
+      await consumeEvent(fakeChannel, QUEUE, EXCHANGE, ROUTING_KEYS, vi.fn().mockResolvedValue(undefined));
+
+      const dlqExchangeCall = fakeChannel.assertExchange.mock.calls.find(
+        (call: unknown[]) => call[0] === 'dlq' && call[1] === 'direct',
+      );
+      expect(dlqExchangeCall).toBeDefined();
+    });
+
+    it('asserts the per-queue DLQ queue', async () => {
+      await consumeEvent(fakeChannel, QUEUE, EXCHANGE, ROUTING_KEYS, vi.fn().mockResolvedValue(undefined));
+
+      const dlqQueueCall = fakeChannel.assertQueue.mock.calls.find(
+        (call: unknown[]) => call[0] === `${QUEUE}.dlq`,
+      );
+      expect(dlqQueueCall).toBeDefined();
+    });
+
+    it('binds the DLQ queue to the dlq exchange with the queue name as routing key', async () => {
+      await consumeEvent(fakeChannel, QUEUE, EXCHANGE, ROUTING_KEYS, vi.fn().mockResolvedValue(undefined));
+
+      expect(fakeChannel.bindQueue).toHaveBeenCalledWith(`${QUEUE}.dlq`, 'dlq', `${QUEUE}.dlq`);
+    });
+
+    it('asserts the consumer queue with x-dead-letter-exchange pointing to dlq', async () => {
+      await consumeEvent(fakeChannel, QUEUE, EXCHANGE, ROUTING_KEYS, vi.fn().mockResolvedValue(undefined));
+
+      const consumerQueueCall = fakeChannel.assertQueue.mock.calls.find(
+        (call: unknown[]) => call[0] === QUEUE,
+      );
+      expect(consumerQueueCall).toBeDefined();
+      expect(consumerQueueCall[1]).toMatchObject({
+        durable: true,
+        arguments: {
+          'x-dead-letter-exchange': 'dlq',
+          'x-dead-letter-routing-key': `${QUEUE}.dlq`,
+        },
+      });
+    });
+  });
+
+  describe('happy path', () => {
+    it('calls the handler with the parsed payload and acks the message', async () => {
+      const handler = vi.fn().mockImplementation(async (_payload, ack) => {
+        ack();
+      });
+
+      await consumeEvent(fakeChannel, QUEUE, EXCHANGE, ROUTING_KEYS, handler);
+      const callback = await getConsumeCallback(fakeChannel);
+
+      const fakeMsg = makeFakeMsg({});
+      await callback(fakeMsg);
+
+      expect(handler).toHaveBeenCalledTimes(1);
+      expect(handler.mock.calls[0][0]).toMatchObject({ type: 'order.created', data: { orderId: 'ord-1' } });
+      expect(fakeChannel.ack).toHaveBeenCalledWith(fakeMsg);
+      expect(fakeChannel.nack).not.toHaveBeenCalled();
+    });
+
+    it('does nothing when msg is null (consumer cancelled)', async () => {
+      const handler = vi.fn();
+      await consumeEvent(fakeChannel, QUEUE, EXCHANGE, ROUTING_KEYS, handler);
+      const callback = await getConsumeCallback(fakeChannel);
+
+      await callback(null as any);
+
+      expect(handler).not.toHaveBeenCalled();
+      expect(fakeChannel.ack).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('retry logic', () => {
+    it('first failure (retryCount=0): republishes with x-retry-count:1 and acks the original', async () => {
+      const handler = vi.fn().mockRejectedValue(new Error('transient error'));
+
+      await consumeEvent(fakeChannel, QUEUE, EXCHANGE, ROUTING_KEYS, handler);
+      const callback = await getConsumeCallback(fakeChannel);
+
+      const fakeMsg = makeFakeMsg({ retryCount: 0 });
+      await callback(fakeMsg);
+
+      expect(fakeChannel.publish).toHaveBeenCalledTimes(1);
+      const publishArgs = fakeChannel.publish.mock.calls[0];
+      expect(publishArgs[0]).toBe(EXCHANGE);
+      expect(publishArgs[1]).toBe('order.created');
+      expect(publishArgs[3]).toMatchObject({ headers: { 'x-retry-count': 1 } });
+
+      expect(fakeChannel.ack).toHaveBeenCalledWith(fakeMsg);
+      expect(fakeChannel.nack).not.toHaveBeenCalled();
+    });
+
+    it('second failure (retryCount=1): republishes with x-retry-count:2 and acks the original', async () => {
+      const handler = vi.fn().mockRejectedValue(new Error('transient error'));
+
+      await consumeEvent(fakeChannel, QUEUE, EXCHANGE, ROUTING_KEYS, handler);
+      const callback = await getConsumeCallback(fakeChannel);
+
+      const fakeMsg = makeFakeMsg({ retryCount: 1 });
+      await callback(fakeMsg);
+
+      expect(fakeChannel.publish).toHaveBeenCalledTimes(1);
+      const publishArgs = fakeChannel.publish.mock.calls[0];
+      expect(publishArgs[3]).toMatchObject({ headers: { 'x-retry-count': 2 } });
+
+      expect(fakeChannel.ack).toHaveBeenCalledWith(fakeMsg);
+      expect(fakeChannel.nack).not.toHaveBeenCalled();
+    });
+
+    it('third failure (retryCount=2): nacks(false) to DLQ and does NOT republish', async () => {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true }));
+      vi.stubEnv('DISCORD_WEBHOOK_URL', 'https://discord.example.com/webhook');
+
+      const handler = vi.fn().mockRejectedValue(new Error('permanent error'));
+
+      await consumeEvent(fakeChannel, QUEUE, EXCHANGE, ROUTING_KEYS, handler);
+      const callback = await getConsumeCallback(fakeChannel);
+
+      const fakeMsg = makeFakeMsg({ retryCount: 2 });
+      await callback(fakeMsg);
+
+      expect(fakeChannel.nack).toHaveBeenCalledWith(fakeMsg, false, false);
+      expect(fakeChannel.publish).not.toHaveBeenCalled();
+      expect(fakeChannel.ack).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Discord alert', () => {
+    it('fires Discord webhook on third failure when DISCORD_WEBHOOK_URL is set', async () => {
+      const mockFetch = vi.fn().mockResolvedValue({ ok: true });
+      vi.stubGlobal('fetch', mockFetch);
+      vi.stubEnv('DISCORD_WEBHOOK_URL', 'https://discord.example.com/webhook');
+
+      const handler = vi.fn().mockRejectedValue(new Error('permanent error'));
+
+      await consumeEvent(fakeChannel, QUEUE, EXCHANGE, ROUTING_KEYS, handler);
+      const callback = await getConsumeCallback(fakeChannel);
+
+      await callback(makeFakeMsg({ retryCount: 2 }));
+
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      expect(mockFetch.mock.calls[0][0]).toBe('https://discord.example.com/webhook');
+      const body = JSON.parse(mockFetch.mock.calls[0][1].body as string);
+      expect(body.content).toContain('ord-1');
+      expect(body.content).toContain('cor-1');
+      expect(body.content).toContain(QUEUE);
+    });
+
+    it('skips Discord alert when DISCORD_WEBHOOK_URL is not set', async () => {
+      const mockFetch = vi.fn();
+      vi.stubGlobal('fetch', mockFetch);
+      // Ensure env var is absent
+      delete process.env['DISCORD_WEBHOOK_URL'];
+
+      const handler = vi.fn().mockRejectedValue(new Error('permanent error'));
+
+      await consumeEvent(fakeChannel, QUEUE, EXCHANGE, ROUTING_KEYS, handler);
+      const callback = await getConsumeCallback(fakeChannel);
+
+      await callback(makeFakeMsg({ retryCount: 2 }));
+
+      expect(mockFetch).not.toHaveBeenCalled();
+      // Still nacks to DLQ
+      expect(fakeChannel.nack).toHaveBeenCalledWith(expect.anything(), false, false);
+    });
   });
 });

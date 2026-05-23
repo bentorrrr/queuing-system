@@ -4,41 +4,99 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-An **event-driven microservices Order Processing System** built for CV/portfolio purposes. 4 independent backend services communicate via RabbitMQ, with a React frontend showing real-time order status via Server-Sent Events (SSE). See `microservices-project-guide.md` for the full phased build plan.
+An **event-driven microservices Order Processing System** built for CV/portfolio purposes. 4 independent backend services communicate via RabbitMQ, with a React frontend showing real-time order status via Server-Sent Events (SSE). See `DESIGN.md` for architecture overview and `docs/superpowers/specs/` for phase design specs.
 
 ## Architecture
 
 ```
-Frontend (React + Vite)
-  └── REST POST → Order Service → publishes to RabbitMQ topic exchange
-                                        ├── Payment Service (consumes order.created)
-                                        ├── Inventory Service (consumes order.created / payment.*)
-                                        └── Notification Service (consumes all events)
+Frontend (React + Vite) → port 5173 dev / 80 Docker
+  └── REST POST → Order Service (3000) → publishes to RabbitMQ topic exchange (order-events)
+                                                ├── Payment Service (3001)   — consumes order.created
+                                                ├── Inventory Service (3002) — consumes order.created / payment.*
+                                                └── Notification Service (3003) — consumes all events
                   Order Service ← subscribes to status update events → pushes to frontend via SSE
 ```
 
 ## Tech Stack
 
-**Backend services:** Node.js + TypeScript, Fastify, Prisma + PostgreSQL, amqplib (RabbitMQ), Pino logging
+**Backend services:** Node.js + TypeScript, Fastify, Prisma + PostgreSQL, amqplib (RabbitMQ), Pino (structured JSON logging)
 
-**Shared package:** Event type definitions, RabbitMQ connect/publish/consume helpers, Zod schema validation
+**Shared package (`@queuing/shared`):** Event type definitions, RabbitMQ connect/publish/consume helpers, Zod schema validation. `consumeEvent` handles DLQ routing + 3-attempt retry with Discord alerting.
 
-**Frontend:** React + Vite + TypeScript, Tailwind CSS, native `EventSource` API (no SSE library needed)
+**Frontend:** React + Vite + TypeScript, Tailwind CSS v4, React Router, native `EventSource` API
 
-**Infrastructure:** Docker Compose — `rabbitmq:3-management` (ports 5672 + 15672), `postgres:16`
+**Infrastructure:** Docker Compose — `rabbitmq:3-management` (5672 + 15672), `postgres:16` (5433), Grafana (3030), Loki (3100), Promtail
 
-**Testing:** Vitest (unit), Testcontainers (integration — real RabbitMQ + PostgreSQL in Docker)
+**Testing:** Vitest (unit), Testcontainers (integration) — Phase 6, not yet implemented
 
 **Monorepo:** npm workspaces
 
 ## Key Patterns
 
-- **Topic exchange routing** — events like `order.created`, `payment.completed` routed by key pattern
-- **Manual ack + idempotency** — each consumer uses orderId as idempotency key; only acks after successful processing
-- **Dead Letter Queue** — failed messages after N retries route to DLQ with a retry endpoint
-- **SSE bridge** — Order Service maintains `Map<orderId, Set<SSEClient>>`, consumes RabbitMQ status events, pushes to connected frontend clients; includes heartbeat and Last-Event-ID reconnection
-- **Correlation IDs** — passed through all events for distributed tracing across services
-- **Graceful shutdown** — each service handles SIGTERM: stops consuming, finishes in-flight, then exits
+- **Topic exchange routing** — single `order-events` exchange; events routed by key pattern (`order.*`, `payment.*`, `inventory.*`)
+- **DLQ with retry** — `consumeEvent` tracks delivery count via `x-retry-count` header; 3rd failure fires Discord webhook + dead-letters to `${queue}.dlq`; hybrid topology: single `dlq` direct exchange with per-queue DLQ queues
+- **Manual ack + idempotency** — consumers check DB before processing; ack only after success
+- **SSE bridge** — Order Service maintains `Map<orderId, Set<SSEClient>>`; consumes RabbitMQ status events; pushes to frontend in real time with 30s heartbeat
+- **Correlation IDs** — passed through all events for distributed tracing
+- **Graceful shutdown** — each service handles SIGTERM: stops consuming, closes channel, closes app, disconnects DB
+- **Structured logging** — Pino writes JSON to stdout; Docker captures → Promtail ships → Loki stores → Grafana queries
+
+## Running locally
+
+```bash
+# Start infra only
+docker compose up rabbitmq postgres -d
+
+# Start individual services (separate terminals)
+npm run dev -w @queuing/order-service
+npm run dev -w @queuing/payment-service
+npm run dev -w @queuing/inventory-service
+npm run dev -w @queuing/notification-service
+npm run dev -w frontend
+
+# Start the full stack via Docker (builds all images)
+export GIT_SHA=$(git rev-parse --short HEAD)
+docker compose up --build
+```
+
+## Key endpoints (Order Service — port 3000)
+
+| Method | Route | Description |
+|--------|-------|-------------|
+| POST | `/orders` | Create order + publish `order.created` event |
+| GET | `/orders` | List orders (paginated) |
+| GET | `/orders/:id` | Single order |
+| PATCH | `/orders/:id/status` | Update status |
+| GET | `/orders/:id/stream` | SSE stream for one order |
+| GET | `/events/stream` | SSE stream for all events |
+| GET | `/admin/dlq` | DLQ queue message counts |
+| POST | `/admin/dlq/retry` | Retry one message from a DLQ queue |
+| GET | `/health` | Deep health: db + rabbitmq + version |
+| GET | `/docs` | Swagger/OpenAPI UI |
+
+## Observability
+
+Grafana at http://localhost:3030 (admin/admin). Loki datasource auto-provisioned on first boot.
+
+```logql
+# Trace one order across all services
+{service_name=~".+"} | json | correlationId="<id>"
+
+# All errors
+{service_name=~".+"} | json | level="error"
+```
+
+## Phase Status
+
+| Phase | Description | Status |
+|-------|-------------|--------|
+| 1 | Foundation — shared package, Docker Compose, RabbitMQ helpers | Done |
+| 2 | Order Service — REST API + event publishing | Done |
+| 3 | Consumer services — Payment, Inventory, Notification | Done |
+| 4 | DLQ, Dockerfiles, health checks, Swagger | Planned — see `docs/superpowers/plans/` |
+| 4.5 | Observability — Grafana + Loki + Promtail | Planned — same plan as Phase 4 |
+| 5 | Frontend dashboard — order form, tracker, event timeline | Partial |
+| 6 | Testing — Vitest unit + Testcontainers integration | Planned |
 
 ---
 
