@@ -1,5 +1,7 @@
 import Fastify from 'fastify';
 import cors from '@fastify/cors';
+import swagger from '@fastify/swagger';
+import swaggerUi from '@fastify/swagger-ui';
 import { connectRabbitMQ, consumeEvent, EXCHANGE, ROUTING_KEYS } from '@queuing/shared';
 import type { BaseEvent } from '@queuing/shared';
 import { db } from './db.js';
@@ -22,6 +24,42 @@ async function main() {
   });
 
   await app.register(cors, { origin: true });
+
+  await app.register(swagger, {
+    openapi: {
+      openapi: '3.0.0',
+      info: {
+        title: 'Order Service API',
+        version: '1.0.0',
+        description:
+          'REST API for the event-driven Order Processing System. ' +
+          'Backend services communicate via RabbitMQ — see the Events tag for async contracts.',
+      },
+      tags: [
+        { name: 'Orders', description: 'Order CRUD and status management' },
+        { name: 'Events', description: 'Server-Sent Event streams (SSE)' },
+        { name: 'Admin', description: 'Dead Letter Queue inspection and retry' },
+        { name: 'Health', description: 'Service health and version' },
+        {
+          name: 'Async Events',
+          description:
+            '**Event contracts (async, via RabbitMQ):**\n\n' +
+            '| Routing Key | Published by | Consumed by |\n' +
+            '|-------------|-------------|-------------|\n' +
+            '| `order.created` | Order Service | Payment, Inventory, Notification |\n' +
+            '| `payment.completed` | Payment Service | Inventory, Notification, Order Service |\n' +
+            '| `payment.failed` | Payment Service | Inventory, Notification, Order Service |\n' +
+            '| `inventory.reserved` | Inventory Service | Notification, Order Service |\n' +
+            '| `inventory.released` | Inventory Service | Notification, Order Service |',
+        },
+      ],
+    },
+  });
+
+  await app.register(swaggerUi, {
+    routePrefix: '/docs',
+    uiConfig: { docExpansion: 'list' },
+  });
 
   // Connect RabbitMQ
   const { channel } = await connectRabbitMQ(RABBITMQ_URL);
