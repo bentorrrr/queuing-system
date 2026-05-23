@@ -65,7 +65,7 @@ export function ordersPlugin(channel: Channel): FastifyPluginAsync {
                 },
               },
             },
-            totalAmount: { type: 'number', minimum: 0 },
+            totalAmount: { type: 'number', exclusiveMinimum: 0 },
           },
         },
         response: {
@@ -83,10 +83,6 @@ export function ordersPlugin(channel: Channel): FastifyPluginAsync {
       },
     }, async (request, reply) => {
       const { customerEmail, items, totalAmount } = request.body ?? {};
-
-      if (!items || items.length === 0 || !totalAmount || totalAmount <= 0) {
-        return reply.code(400).send({ error: 'items must be non-empty and totalAmount must be positive' });
-      }
 
       // Generate the correlationId first, then create the DB record so we can
       // include the real orderId in the published event without a second DB call.

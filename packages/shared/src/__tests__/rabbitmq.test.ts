@@ -9,6 +9,7 @@ vi.mock('amqplib', () => ({
 
 import amqplib from 'amqplib';
 import { connectRabbitMQ, consumeEvent } from '../rabbitmq';
+import { orderCreatedEventSchema } from '../schemas';
 
 const mockConnect = vi.mocked(amqplib.connect);
 
@@ -256,6 +257,89 @@ describe('consumeEvent', () => {
       expect(fakeChannel.nack).toHaveBeenCalledWith(fakeMsg, false, false);
       expect(fakeChannel.publish).not.toHaveBeenCalled();
       expect(fakeChannel.ack).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Phase 1 — parse + validate', () => {
+    it('nacks(false) immediately for invalid JSON without calling handler', async () => {
+      const handler = vi.fn();
+      await consumeEvent(fakeChannel, QUEUE, EXCHANGE, ROUTING_KEYS, handler);
+      const callback = await getConsumeCallback(fakeChannel);
+
+      const badMsg = {
+        content: Buffer.from('not-valid-json'),
+        fields: { routingKey: 'order.created' },
+        properties: { headers: {} },
+      };
+      await callback(badMsg as any);
+
+      expect(fakeChannel.nack).toHaveBeenCalledWith(badMsg, false, false);
+      expect(handler).not.toHaveBeenCalled();
+      expect(fakeChannel.ack).not.toHaveBeenCalled();
+      expect(fakeChannel.publish).not.toHaveBeenCalled();
+    });
+
+    it('nacks(false) immediately on schema validation failure without calling handler or retrying', async () => {
+      const handler = vi.fn();
+      // Default makeFakeMsg content is missing timestamp, customerEmail, items, totalAmount
+      // — all required by orderCreatedEventSchema — so it will fail validation.
+      const badMsg = makeFakeMsg({});
+
+      await consumeEvent(fakeChannel, QUEUE, EXCHANGE, ROUTING_KEYS, handler, orderCreatedEventSchema);
+      const callback = await getConsumeCallback(fakeChannel);
+
+      await callback(badMsg);
+
+      expect(fakeChannel.nack).toHaveBeenCalledWith(badMsg, false, false);
+      expect(handler).not.toHaveBeenCalled();
+      expect(fakeChannel.ack).not.toHaveBeenCalled();
+      expect(fakeChannel.publish).not.toHaveBeenCalled();
+    });
+
+    it('fires Discord alert on schema validation failure when DISCORD_WEBHOOK_URL is set', async () => {
+      const mockFetch = vi.fn().mockResolvedValue({ ok: true });
+      vi.stubGlobal('fetch', mockFetch);
+      vi.stubEnv('DISCORD_WEBHOOK_URL', 'https://discord.example.com/webhook');
+
+      const handler = vi.fn();
+      const badMsg = makeFakeMsg({});
+
+      await consumeEvent(fakeChannel, QUEUE, EXCHANGE, ROUTING_KEYS, handler, orderCreatedEventSchema);
+      const callback = await getConsumeCallback(fakeChannel);
+
+      await callback(badMsg);
+
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      expect(mockFetch.mock.calls[0][0]).toBe('https://discord.example.com/webhook');
+      expect(fakeChannel.nack).toHaveBeenCalledWith(badMsg, false, false);
+      expect(handler).not.toHaveBeenCalled();
+    });
+
+    it('calls handler when schema validation passes', async () => {
+      const handler = vi.fn().mockImplementation(async (_payload, ack) => { ack(); });
+
+      const validMsg = makeFakeMsg({
+        content: {
+          type: 'order.created',
+          timestamp: new Date().toISOString(),
+          correlationId: 'cor-1',
+          data: {
+            orderId: 'ord-1',
+            customerEmail: 'buyer@example.com',
+            items: [{ productId: 'prod-1', quantity: 1, price: 10 }],
+            totalAmount: 10,
+          },
+        },
+      });
+
+      await consumeEvent(fakeChannel, QUEUE, EXCHANGE, ROUTING_KEYS, handler, orderCreatedEventSchema);
+      const callback = await getConsumeCallback(fakeChannel);
+
+      await callback(validMsg);
+
+      expect(handler).toHaveBeenCalledTimes(1);
+      expect(fakeChannel.ack).toHaveBeenCalledWith(validMsg);
+      expect(fakeChannel.nack).not.toHaveBeenCalled();
     });
   });
 
