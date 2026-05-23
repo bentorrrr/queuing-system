@@ -26,9 +26,24 @@ async function main() {
     },
   });
 
-  app.get('/health', async () => ({ status: 'ok', service: 'inventory-service' }));
-
   const { channel } = await connectRabbitMQ(RABBITMQ_URL);
+
+  app.get('/health', async (_, reply) => {
+    const [dbResult, mqResult] = await Promise.allSettled([
+      db.$queryRaw`SELECT 1`,
+      channel.checkExchange(EXCHANGE),
+    ]);
+    const db_status = dbResult.status === 'fulfilled' ? 'ok' : 'error';
+    const rabbitmq = mqResult.status === 'fulfilled' ? 'ok' : 'error';
+    const version = process.env['GIT_SHA'] ?? 'unknown';
+    const ok = db_status === 'ok' && rabbitmq === 'ok';
+    return reply.code(ok ? 200 : 503).send({
+      status: ok ? 'ok' : 'error',
+      db: db_status,
+      rabbitmq,
+      version,
+    });
+  });
 
   // Handle order.created → reserve stock
   await consumeEvent<OrderCreatedEvent>(

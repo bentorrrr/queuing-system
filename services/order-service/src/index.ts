@@ -32,7 +32,47 @@ async function main() {
   app.register(adminPlugin(channel));
 
   // Health check
-  app.get('/health', async () => ({ status: 'ok', service: 'order-service' }));
+  app.get('/health', {
+    schema: {
+      tags: ['Health'],
+      summary: 'Service health check',
+      response: {
+        200: {
+          type: 'object',
+          properties: {
+            status: { type: 'string', enum: ['ok', 'error'] },
+            db: { type: 'string', enum: ['ok', 'error'] },
+            rabbitmq: { type: 'string', enum: ['ok', 'error'] },
+            version: { type: 'string' },
+          },
+        },
+        503: {
+          type: 'object',
+          properties: {
+            status: { type: 'string', enum: ['error'] },
+            db: { type: 'string' },
+            rabbitmq: { type: 'string' },
+            version: { type: 'string' },
+          },
+        },
+      },
+    },
+  }, async (_, reply) => {
+    const [dbResult, mqResult] = await Promise.allSettled([
+      db.$queryRaw`SELECT 1`,
+      channel.checkExchange(EXCHANGE),
+    ]);
+    const db_status = dbResult.status === 'fulfilled' ? 'ok' : 'error';
+    const rabbitmq = mqResult.status === 'fulfilled' ? 'ok' : 'error';
+    const version = process.env['GIT_SHA'] ?? 'unknown';
+    const ok = db_status === 'ok' && rabbitmq === 'ok';
+    return reply.code(ok ? 200 : 503).send({
+      status: ok ? 'ok' : 'error',
+      db: db_status,
+      rabbitmq,
+      version,
+    });
+  });
 
   // Consume status events from other services → update order status + push SSE
   const STATUS_MAP: Record<string, string> = {

@@ -25,9 +25,21 @@ async function main() {
     },
   });
 
-  app.get('/health', async () => ({ status: 'ok', service: 'notification-service' }));
-
   const { channel } = await connectRabbitMQ(RABBITMQ_URL);
+
+  app.get('/health', async (_, reply) => {
+    const [mqResult] = await Promise.allSettled([
+      channel.checkExchange(EXCHANGE),
+    ]);
+    const rabbitmq = mqResult.status === 'fulfilled' ? 'ok' : 'error';
+    const version = process.env['GIT_SHA'] ?? 'unknown';
+    const ok = rabbitmq === 'ok';
+    return reply.code(ok ? 200 : 503).send({
+      status: ok ? 'ok' : 'error',
+      rabbitmq,
+      version,
+    });
+  });
 
   await consumeEvent<BaseEvent>(
     channel,
