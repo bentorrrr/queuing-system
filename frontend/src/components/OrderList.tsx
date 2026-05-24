@@ -1,13 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import type { Order, OrderStatusValue } from '../types';
-
-const STATUS_COLOURS: Record<OrderStatusValue, string> = {
-  PENDING: 'bg-yellow-100 text-yellow-800',
-  CONFIRMED: 'bg-blue-100 text-blue-800',
-  PAID: 'bg-green-100 text-green-800',
-  FAILED: 'bg-red-100 text-red-800',
-};
+import type { Order } from '../types';
+import PageHeader from './ui/PageHeader';
+import StatusBadge from './ui/StatusBadge';
+import AlertBanner from './ui/AlertBanner';
 
 export default function OrderList() {
   const [orders, setOrders] = useState<Order[]>([]);
@@ -34,64 +30,96 @@ export default function OrderList() {
 
   const totalPages = Math.ceil(total / limit);
 
-  if (error) return <p className="text-center mt-12 text-red-500">{error}</p>;
-
   return (
-    <div className="max-w-2xl mx-auto mt-12 p-6">
-      <div className="flex items-center justify-between mb-6">
-        <h1 className="text-2xl font-semibold text-gray-800">Orders</h1>
-        <Link to="/" className="text-sm text-blue-600 hover:underline">+ New order</Link>
-      </div>
+    <div className="max-w-3xl mx-auto mt-14">
+      <PageHeader
+        eyebrow="GET /orders"
+        title="Orders"
+        right={
+          <Link
+            to="/"
+            className="font-mono text-xs text-accent border border-accent/30 bg-accent/8 rounded px-3 py-1.5 hover:bg-accent/15 transition-colors"
+          >
+            + new_order
+          </Link>
+        }
+      />
+
+      {error && <AlertBanner variant="danger">{error}</AlertBanner>}
 
       {loading ? (
-        <p className="text-sm text-gray-400 text-center py-12">Loading...</p>
+        <div className="space-y-2">
+          {[...Array(5)].map((_, i) => (
+            <div key={i} className="h-16 bg-surface border border-border rounded animate-pulse" />
+          ))}
+        </div>
       ) : orders.length === 0 ? (
-        <p className="text-sm text-gray-400 text-center py-12">No orders yet.</p>
+        <div className="border border-border rounded-lg bg-surface flex flex-col items-center justify-center py-20 text-center">
+          <p className="font-mono text-ink-dim text-sm mb-1">no orders yet</p>
+          <Link to="/" className="text-accent text-sm font-mono hover:underline mt-2">
+            place the first order →
+          </Link>
+        </div>
       ) : (
         <>
-          <ul className="space-y-3">
-            {orders.map((order) => (
-              <li key={order.id}>
+          <div className="border border-border rounded-lg overflow-hidden">
+            {/* Table header */}
+            <div className="grid grid-cols-[1fr_auto_auto_auto] gap-4 px-4 py-2 border-b border-border bg-raised">
+              <span className="font-mono text-xs uppercase tracking-widest text-ink-muted">Order ID</span>
+              <span className="font-mono text-xs uppercase tracking-widest text-ink-muted">Amount</span>
+              <span className="font-mono text-xs uppercase tracking-widest text-ink-muted">Status</span>
+              <span className="font-mono text-xs uppercase tracking-widest text-ink-muted">Created</span>
+            </div>
+
+            {orders.map((order, i) => (
                 <Link
+                  key={order.id}
                   to={`/orders/${order.id}`}
-                  className="flex items-center justify-between bg-white border border-gray-100 rounded-lg p-4 shadow-sm hover:border-blue-200 transition-colors"
+                  className={`grid grid-cols-[1fr_auto_auto_auto] gap-4 px-4 py-3.5 items-center hover:bg-raised transition-colors ${
+                    i < orders.length - 1 ? 'border-b border-border' : ''
+                  }`}
                 >
                   <div className="min-w-0">
-                    <p className="text-sm font-mono text-gray-500 truncate">{order.id}</p>
-                    <p className="text-sm text-gray-700 mt-0.5">{order.customerEmail}</p>
+                    <p className="font-mono text-xs text-ink truncate">{order.id}</p>
+                    <p className="font-sans text-xs text-ink-dim mt-0.5">{order.customerEmail}</p>
                   </div>
-                  <div className="flex items-center gap-3 shrink-0 ml-4">
-                    <span className={`text-xs px-2 py-0.5 rounded font-medium ${STATUS_COLOURS[order.status] ?? 'bg-gray-100 text-gray-700'}`}>
-                      {order.status}
-                    </span>
-                    <span className="text-xs text-gray-400">
-                      {new Date(order.createdAt).toLocaleString()}
-                    </span>
-                  </div>
+
+                  <span className="font-mono text-sm text-ink font-medium tabular-nums">
+                    £{order.totalAmount.toFixed(2)}
+                  </span>
+
+                  <StatusBadge status={order.status} />
+
+                  <span className="font-mono text-xs text-ink-muted whitespace-nowrap">
+                    {new Date(order.createdAt).toLocaleString('en-GB', {
+                      day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit',
+                    })}
+                  </span>
                 </Link>
-              </li>
             ))}
-          </ul>
+          </div>
 
           {totalPages > 1 && (
-            <div className="flex justify-center gap-2 mt-6">
-              <button
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-                disabled={page === 1}
-                className="px-3 py-1 text-sm rounded border border-gray-200 disabled:opacity-40 hover:bg-gray-50"
-              >
-                Previous
-              </button>
-              <span className="px-3 py-1 text-sm text-gray-500">
-                {page} / {totalPages}
+            <div className="flex items-center justify-between mt-4 px-1">
+              <span className="font-mono text-xs text-ink-muted">
+                {total} order{total !== 1 ? 's' : ''} · page {page}/{totalPages}
               </span>
-              <button
-                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                disabled={page === totalPages}
-                className="px-3 py-1 text-sm rounded border border-gray-200 disabled:opacity-40 hover:bg-gray-50"
-              >
-                Next
-              </button>
+              <div className="flex gap-2">
+                <button
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  disabled={page === 1}
+                  className="font-mono text-xs px-3 py-1.5 rounded border border-border text-ink-dim hover:text-ink hover:border-border-bright disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+                >
+                  ← prev
+                </button>
+                <button
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  disabled={page === totalPages}
+                  className="font-mono text-xs px-3 py-1.5 rounded border border-border text-ink-dim hover:text-ink hover:border-border-bright disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+                >
+                  next →
+                </button>
+              </div>
             </div>
           )}
         </>

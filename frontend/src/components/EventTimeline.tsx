@@ -1,9 +1,12 @@
 import { useSSE } from '../hooks/useSSE';
+import { Link } from 'react-router-dom';
 import type { SSEEvent } from '../types';
+import PageHeader from './ui/PageHeader';
+import ConnectionStatus from './ui/ConnectionStatus';
+import AlertBanner from './ui/AlertBanner';
 
 const MAX_EVENTS = 50;
 
-// Derive which service published each event from its routing key prefix
 function deriveService(type: string): string {
   if (type.startsWith('order.')) return 'order-service';
   if (type.startsWith('payment.')) return 'payment-service';
@@ -12,50 +15,38 @@ function deriveService(type: string): string {
 }
 
 const SERVICE_COLOURS: Record<string, string> = {
-  'order-service': 'bg-purple-100 text-purple-800 border-purple-200',
-  'payment-service': 'bg-blue-100 text-blue-800 border-blue-200',
-  'inventory-service': 'bg-green-100 text-green-800 border-green-200',
+  'order-service':     'text-svc-order     border-svc-order/30     bg-svc-order/8',
+  'payment-service':   'text-svc-payment   border-svc-payment/30   bg-svc-payment/8',
+  'inventory-service': 'text-svc-inventory border-svc-inventory/30 bg-svc-inventory/8',
 };
 
 const SERVICE_DOT: Record<string, string> = {
-  'order-service': 'bg-purple-500',
-  'payment-service': 'bg-blue-500',
-  'inventory-service': 'bg-green-500',
+  'order-service':     'bg-svc-order',
+  'payment-service':   'bg-svc-payment',
+  'inventory-service': 'bg-svc-inventory',
 };
 
 export default function EventTimeline() {
   const { events, status, error } = useSSE<SSEEvent>('/events/stream');
-
   const visible = events.slice(0, MAX_EVENTS);
 
   return (
-    <div className="max-w-2xl mx-auto mt-12 p-6">
-      <div className="flex items-center justify-between mb-6">
-        <h1 className="text-2xl font-semibold text-gray-800">Event Timeline</h1>
+    <div className="max-w-2xl mx-auto mt-14">
+      <PageHeader
+        eyebrow="GET /events/stream"
+        title="Event Log"
+        right={<ConnectionStatus status={status} />}
+      />
 
-        <div className="flex items-center gap-2">
-          <span
-            className={`inline-block w-2 h-2 rounded-full ${
-              status === 'open'
-                ? 'bg-green-500'
-                : status === 'connecting'
-                  ? 'bg-yellow-400'
-                  : 'bg-gray-400'
-            }`}
-          />
-          <span className="text-xs text-gray-500 capitalize">{status}</span>
-        </div>
-      </div>
-
-      {error && <p className="text-sm text-red-500 mb-4">{error.message}</p>}
+      {error && <AlertBanner variant="danger">{error.message}</AlertBanner>}
 
       {visible.length === 0 && status === 'open' && (
-        <p className="text-sm text-gray-400 text-center py-12">
+        <p className="font-mono text-sm text-ink-dim text-center py-16">
           No events yet — waiting for system activity…
         </p>
       )}
 
-      <ul className="space-y-3">
+      <ul className="space-y-2">
         {visible.map((ev, i) => {
           const service = deriveService(ev.type);
           const orderId = ev.data?.orderId as string | undefined;
@@ -63,30 +54,29 @@ export default function EventTimeline() {
           return (
             <li
               key={`${ev.correlationId}-${i}`}
-              className="flex items-start gap-3 bg-white border border-gray-100 rounded-lg p-4 shadow-sm"
+              className="flex items-start gap-3 bg-surface border border-border rounded-lg px-4 py-3 animate-event-in"
             >
-              <span
-                className={`mt-1 shrink-0 w-2.5 h-2.5 rounded-full ${SERVICE_DOT[service] ?? 'bg-gray-400'}`}
-              />
+              <span className={`mt-1.5 shrink-0 w-2 h-2 rounded-full ${SERVICE_DOT[service] ?? 'bg-ink-muted'}`} />
 
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-sm font-medium text-gray-800">{ev.type}</span>
-                  <span
-                    className={`text-xs px-2 py-0.5 rounded border font-mono ${SERVICE_COLOURS[service] ?? 'bg-gray-100 text-gray-700 border-gray-200'}`}
-                  >
+                  <span className="font-mono text-sm text-ink font-medium">{ev.type}</span>
+                  <span className={`font-mono text-xs px-2 py-0.5 rounded border ${SERVICE_COLOURS[service] ?? 'text-ink-dim border-border bg-raised'}`}>
                     {service}
                   </span>
                 </div>
 
                 {orderId && (
-                  <p className="text-xs text-gray-500 mt-1 font-mono truncate">
+                  <Link
+                    to={`/orders/${orderId}`}
+                    className="text-xs text-accent font-mono mt-1 block hover:underline truncate"
+                  >
                     order: {orderId}
-                  </p>
+                  </Link>
                 )}
 
                 {Object.keys(ev.data ?? {}).filter((k) => k !== 'orderId').length > 0 && (
-                  <p className="text-xs text-gray-400 mt-0.5 truncate font-mono">
+                  <p className="text-xs text-ink-muted mt-0.5 truncate font-mono">
                     {JSON.stringify(
                       Object.fromEntries(
                         Object.entries(ev.data ?? {}).filter(([k]) => k !== 'orderId'),
@@ -96,7 +86,7 @@ export default function EventTimeline() {
                 )}
               </div>
 
-              <time className="shrink-0 text-xs text-gray-400">
+              <time className="shrink-0 text-xs text-ink-muted font-mono">
                 {new Date(ev.timestamp).toLocaleTimeString()}
               </time>
             </li>
@@ -105,7 +95,7 @@ export default function EventTimeline() {
       </ul>
 
       {events.length > MAX_EVENTS && (
-        <p className="text-xs text-gray-400 text-center mt-4">
+        <p className="font-mono text-xs text-ink-muted text-center mt-4">
           Showing latest {MAX_EVENTS} of {events.length} events
         </p>
       )}

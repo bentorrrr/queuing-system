@@ -1,5 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
+import PageHeader from './ui/PageHeader';
+import AlertBanner from './ui/AlertBanner';
 
 interface FormFields {
   customerEmail: string;
@@ -7,6 +9,22 @@ interface FormFields {
   quantity: string;
   price: string;
 }
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div>
+      <label className="block text-xs font-mono uppercase tracking-widest text-ink-dim mb-2">
+        {label}
+      </label>
+      {children}
+    </div>
+  );
+}
+
+const inputClass =
+  'w-full bg-canvas border border-border rounded px-3 py-2.5 text-sm font-mono text-ink ' +
+  'placeholder:text-ink-muted focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent/40 ' +
+  'transition-colors';
 
 export default function OrderForm() {
   const navigate = useNavigate();
@@ -57,95 +75,90 @@ export default function OrderForm() {
     }
   }
 
+  const qty = Number(fields.quantity);
+  const prc = Number(fields.price);
+  const total = qty > 0 && prc > 0 ? qty * prc : null;
+
   return (
-    <div className="max-w-md mx-auto mt-12 p-6 bg-white rounded-lg shadow">
-      <h1 className="text-2xl font-semibold mb-6 text-gray-800">Place Order</h1>
+    <div className="max-w-md mx-auto mt-14">
+      <PageHeader eyebrow="POST /orders" title="New Order" />
 
-      <form onSubmit={handleSubmit} className="space-y-4">
-        <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">
-            Customer Email
-          </label>
-          <input
-            type="email"
-            name="customerEmail"
-            value={fields.customerEmail}
-            onChange={handleChange}
-            required
-            className="w-full border border-gray-300 rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-            placeholder="you@example.com"
-          />
-        </div>
-
-        <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">
-            Product ID
-          </label>
-          <input
-            type="text"
-            name="productId"
-            value={fields.productId}
-            onChange={handleChange}
-            required
-            className="w-full border border-gray-300 rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-            placeholder="prod-abc-123"
-          />
-        </div>
-
-        <div className="flex gap-4">
-          <div className="flex-1">
-            <label className="block text-sm font-medium text-gray-700 mb-1">
-              Quantity
-            </label>
+      <div className="bg-surface border border-border rounded-lg p-6">
+        <form onSubmit={handleSubmit} className="space-y-5">
+          <Field label="Customer Email">
             <input
-              type="number"
-              name="quantity"
-              value={fields.quantity}
+              type="email"
+              name="customerEmail"
+              value={fields.customerEmail}
               onChange={handleChange}
-              min="1"
               required
-              className="w-full border border-gray-300 rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className={inputClass}
+              placeholder="you@example.com"
             />
+          </Field>
+
+          <Field label="Product ID">
+            <input
+              type="text"
+              name="productId"
+              value={fields.productId}
+              onChange={handleChange}
+              required
+              className={inputClass}
+              placeholder="prod-abc-123"
+            />
+          </Field>
+
+          <div className="flex gap-4">
+            <div className="flex-1">
+              <Field label="Quantity">
+                <input
+                  type="number"
+                  name="quantity"
+                  value={fields.quantity}
+                  onChange={handleChange}
+                  min="1"
+                  required
+                  className={inputClass}
+                />
+              </Field>
+            </div>
+            <div className="flex-1">
+              <Field label="Unit Price (£)">
+                <input
+                  type="number"
+                  name="price"
+                  value={fields.price}
+                  onChange={handleChange}
+                  min="0.01"
+                  step="0.01"
+                  required
+                  className={inputClass}
+                  placeholder="9.99"
+                />
+              </Field>
+            </div>
           </div>
 
-          <div className="flex-1">
-            <label className="block text-sm font-medium text-gray-700 mb-1">
-              Price (£)
-            </label>
-            <input
-              type="number"
-              name="price"
-              value={fields.price}
-              onChange={handleChange}
-              min="0.01"
-              step="0.01"
-              required
-              className="w-full border border-gray-300 rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-              placeholder="9.99"
-            />
+          {/* Total preview */}
+          <div className="border border-border rounded px-4 py-3 flex items-center justify-between bg-canvas">
+            <span className="text-xs font-mono uppercase tracking-widest text-ink-dim">Total</span>
+            <span className="text-lg font-bold font-mono text-accent">
+              {total !== null ? `£${total.toFixed(2)}` : '—'}
+            </span>
           </div>
-        </div>
 
-        {fields.quantity && fields.price && (
-          <p className="text-sm text-gray-500">
-            Total: £{(Number(fields.quantity) * Number(fields.price)).toFixed(2)}
-          </p>
-        )}
+          {error && <AlertBanner variant="danger">{error}</AlertBanner>}
 
-        {error && (
-          <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded px-3 py-2">
-            {error}
-          </p>
-        )}
-
-        <button
-          type="submit"
-          disabled={submitting}
-          className="w-full bg-blue-600 hover:bg-blue-700 disabled:bg-blue-300 text-white font-medium py-2 px-4 rounded transition-colors"
-        >
-          {submitting ? 'Placing order…' : 'Place Order'}
-        </button>
-      </form>
+          <button
+            type="submit"
+            disabled={submitting}
+            className="w-full bg-accent hover:bg-orange-400 disabled:bg-accent/30 disabled:cursor-not-allowed text-canvas font-bold py-3 rounded transition-colors text-sm tracking-wide"
+          >
+            {submitting ? 'Submitting…' : 'Place Order →'}
+          </button>
+        </form>
+      </div>
     </div>
   );
 }
