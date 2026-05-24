@@ -15,6 +15,8 @@ const MESSAGES: Record<string, (event: BaseEvent) => string> = {
     `Stock reservation confirmation for order ${(e.data as { orderId: string }).orderId}`,
   [ROUTING_KEYS.INVENTORY_RELEASED]: (e) =>
     `Stock release notification for order ${(e.data as { orderId: string }).orderId}`,
+  [ROUTING_KEYS.INVENTORY_FAILED]: (e) =>
+    `Stock reservation failed for order ${(e.data as { orderId: string }).orderId}`,
 };
 
 async function main() {
@@ -60,6 +62,7 @@ async function main() {
       ROUTING_KEYS.PAYMENT_FAILED,
       ROUTING_KEYS.INVENTORY_RESERVED,
       ROUTING_KEYS.INVENTORY_RELEASED,
+      ROUTING_KEYS.INVENTORY_FAILED,
     ],
     async (event, ack) => {
       try {
@@ -87,6 +90,7 @@ async function main() {
   const shutdown = async () => {
     app.log.info('shutting down notification-service');
     await channel.close();
+    await connection.close();
     await app.close();
     process.exit(0);
   };

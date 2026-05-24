@@ -5,6 +5,7 @@ import {
   addGlobalClient,
   removeGlobalClient,
 } from '../sse.js';
+import { db } from '../db.js';
 import '@fastify/swagger';
 
 export function eventsPlugin(): FastifyPluginAsync {
@@ -25,6 +26,12 @@ export function eventsPlugin(): FastifyPluginAsync {
       },
     }, async (request, reply) => {
       const { id } = request.params;
+
+      const order = await db.order.findUnique({ where: { id } });
+      if (!order) {
+        return reply.code(404).send({ error: 'Order not found' });
+      }
+
       const res = reply.raw;
 
       res.setHeader('Content-Type', 'text/event-stream');
@@ -33,6 +40,15 @@ export function eventsPlugin(): FastifyPluginAsync {
       res.setHeader('X-Accel-Buffering', 'no');
       res.flushHeaders();
       res.write(':ok\n\n');
+
+      // Write current status directly to the new connection before registering it
+      const statusEvent = {
+        type: 'status_update',
+        orderId: order.id,
+        status: order.status,
+        timestamp: order.updatedAt.toISOString(),
+      };
+      res.write(`event: status_update\ndata: ${JSON.stringify(statusEvent)}\n\n`);
 
       addOrderClient(id, res);
 
@@ -43,6 +59,7 @@ export function eventsPlugin(): FastifyPluginAsync {
       request.raw.on('close', () => {
         clearInterval(heartbeat);
         removeOrderClient(id, res);
+        request.log.info({ orderId: id }, 'SSE client disconnected');
       });
     });
 

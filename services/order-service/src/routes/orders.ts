@@ -4,7 +4,7 @@ import { OrderStatus } from '../generated/prisma/index.js';
 import { createEvent, publishEvent, ROUTING_KEYS } from '@queuing/shared';
 import type { OrderCreatedEvent } from '@queuing/shared';
 import { db } from '../db.js';
-import { pushToOrder } from '../sse.js';
+import { pushToOrder, pushToAll } from '../sse.js';
 import '@fastify/swagger';
 
 interface OrderBody {
@@ -110,6 +110,7 @@ export function ordersPlugin(channel: Channel): FastifyPluginAsync {
       );
 
       publishEvent(channel, ROUTING_KEYS.ORDER_CREATED, fullEvent);
+      pushToAll(fullEvent);
 
       request.log.info({ correlationId: order.correlationId, orderId: order.id }, 'order created');
 
@@ -209,6 +210,7 @@ export function ordersPlugin(channel: Channel): FastifyPluginAsync {
       });
 
       pushToOrder(id, { type: 'status_update', orderId: id, status });
+      pushToAll({ type: 'status_update', orderId: id, status });
 
       return reply.send(updated);
     });

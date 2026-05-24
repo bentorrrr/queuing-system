@@ -1,31 +1,18 @@
-export type OrderStatusValue =
-  | 'PENDING'
-  | 'RESERVED'
-  | 'PAID'
-  | 'SHIPPED'
-  | 'FAILED';
+export type OrderStatusValue = 'PENDING' | 'CONFIRMED' | 'PAID' | 'FAILED';
 
-export interface OrderStatus {
-  orderId: string;
-  status: OrderStatusValue;
-  timestamp: string;
-  service: string;
-}
-
-export interface SystemEvent {
-  id: string;
+// Matches backend BaseEvent shape — all events on /events/stream and most on /orders/:id/stream
+export interface SSEEvent {
   type: string;
-  service: string;
   timestamp: string;
+  correlationId: string;
   data: Record<string, unknown>;
 }
 
 export interface Order {
   id: string;
   customerEmail: string;
-  productId: string;
-  quantity: number;
-  price: number;
+  items: Array<{ productId: string; quantity: number; price: number }>;
+  totalAmount: number;
   status: OrderStatusValue;
   createdAt: string;
 }

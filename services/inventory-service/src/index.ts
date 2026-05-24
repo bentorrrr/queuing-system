@@ -15,6 +15,7 @@ import type {
   PaymentFailedEvent,
   InventoryReservedEvent,
   InventoryReleasedEvent,
+  InventoryFailedEvent,
 } from '@queuing/shared';
 import { db } from './db.js';
 
@@ -84,7 +85,19 @@ async function main() {
         );
         const insufficientItem = event.data.items.find((_, i) => !stockChecks[i]);
         if (insufficientItem) {
-          log.warn({ productId: insufficientItem.productId }, 'insufficient stock, cannot reserve');
+          publishEvent(
+            channel,
+            ROUTING_KEYS.INVENTORY_FAILED,
+            createEvent<InventoryFailedEvent>(
+              'inventory.failed',
+              {
+                orderId: event.data.orderId,
+                reason: `Insufficient stock for product ${insufficientItem.productId}`,
+              },
+              event.correlationId,
+            ),
+          );
+          log.warn({ productId: insufficientItem.productId }, 'insufficient stock — published inventory.failed');
           ack();
           return;
         }
@@ -201,6 +214,7 @@ async function main() {
   const shutdown = async () => {
     app.log.info('shutting down inventory-service');
     await channel.close();
+    await connection.close();
     await app.close();
     await db.$disconnect();
     process.exit(0);

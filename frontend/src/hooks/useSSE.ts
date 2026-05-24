@@ -8,12 +8,21 @@ interface SSEResult<T> {
   error: Error | null;
 }
 
+// All named event types the backend emits on its SSE streams
+const SSE_EVENT_TYPES = [
+  'order.created',
+  'payment.completed',
+  'payment.failed',
+  'inventory.reserved',
+  'inventory.released',
+  'inventory.failed',
+  'status_update',
+] as const;
+
 export function useSSE<T>(url: string): SSEResult<T> {
   const [events, setEvents] = useState<T[]>([]);
   const [status, setStatus] = useState<SSEStatus>('connecting');
   const [error, setError] = useState<Error | null>(null);
-  // Keep a ref to the latest events array so the event listener closure
-  // doesn't capture a stale value after re-renders.
   const eventsRef = useRef<T[]>([]);
 
   useEffect(() => {
@@ -26,24 +35,31 @@ export function useSSE<T>(url: string): SSEResult<T> {
 
     const handleMessage = (e: MessageEvent) => {
       try {
-        const parsed = JSON.parse(e.data) as T;
+        const parsed = JSON.parse(e.data as string) as T;
         const next = [parsed, ...eventsRef.current];
         eventsRef.current = next;
         setEvents(next);
       } catch {
-        // ignore unparseable messages (e.g. heartbeat comments reach here only
-        // if the server sends them as data lines, which they shouldn't)
+        // ignore unparseable frames
       }
     };
 
-    // Listen to both the default `message` event and the named `status_update`
-    // event the backend emits.
-    source.onmessage = handleMessage;
-    source.addEventListener('status_update', handleMessage);
+    // Register a listener for every named event type the backend emits.
+    // EventSource.onmessage only fires for unnamed frames (no `event:` field);
+    // named frames require explicit addEventListener per type.
+    for (const type of SSE_EVENT_TYPES) {
+      source.addEventListener(type, handleMessage);
+    }
 
     source.onerror = () => {
-      setStatus('closed');
-      setError(new Error('SSE connection error'));
+      if (source.readyState === EventSource.CLOSED) {
+        setStatus('closed');
+        setError(new Error('SSE connection closed'));
+      } else {
+        // readyState === CONNECTING — browser is already retrying natively
+        setStatus('connecting');
+        setError(null);
+      }
     };
 
     return () => {

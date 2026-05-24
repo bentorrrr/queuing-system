@@ -28,25 +28,24 @@ export default function OrderForm() {
     setSubmitting(true);
     setError(null);
 
+    const quantity = Number(fields.quantity);
+    const price = Number(fields.price);
+    const totalAmount = quantity * price;
+
     try {
-      const res = await fetch('/api/orders', {
+      const res = await fetch('/orders', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           customerEmail: fields.customerEmail,
-          items: [
-            {
-              productId: fields.productId,
-              quantity: Number(fields.quantity),
-              price: Number(fields.price),
-            },
-          ],
+          items: [{ productId: fields.productId, quantity, price }],
+          totalAmount,
         }),
       });
 
       if (!res.ok) {
-        const body = (await res.json()) as { message?: string };
-        throw new Error(body.message ?? `HTTP ${res.status}`);
+        const body = (await res.json()) as { message?: string; error?: string };
+        throw new Error(body.message ?? body.error ?? `HTTP ${res.status}`);
       }
 
       const order = (await res.json()) as { id: string };
@@ -126,6 +125,12 @@ export default function OrderForm() {
             />
           </div>
         </div>
+
+        {fields.quantity && fields.price && (
+          <p className="text-sm text-gray-500">
+            Total: £{(Number(fields.quantity) * Number(fields.price)).toFixed(2)}
+          </p>
+        )}
 
         {error && (
           <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded px-3 py-2">
