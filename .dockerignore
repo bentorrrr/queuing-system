@@ -5,6 +5,7 @@ dist
 build
 **/build
 coverage
+**/src/generated
 .git
 .gitignore
 .env

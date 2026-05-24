@@ -6,6 +6,8 @@ import {
   createEvent,
   EXCHANGE,
   ROUTING_KEYS,
+  orderCreatedEventSchema,
+  paymentEventSchema,
 } from '@queuing/shared';
 import type {
   OrderCreatedEvent,
@@ -26,9 +28,33 @@ async function main() {
     },
   });
 
-  app.get('/health', async () => ({ status: 'ok', service: 'inventory-service' }));
+  const { connection, channel } = await connectRabbitMQ(RABBITMQ_URL);
 
-  const { channel } = await connectRabbitMQ(RABBITMQ_URL);
+  connection.on('error', (err) => {
+    app.log.error({ err }, 'RabbitMQ connection error — restarting');
+    process.exit(1);
+  });
+  connection.on('close', () => {
+    app.log.error('RabbitMQ connection closed unexpectedly — restarting');
+    process.exit(1);
+  });
+
+  app.get('/health', async (_, reply) => {
+    const [dbResult, mqResult] = await Promise.allSettled([
+      db.$queryRaw`SELECT 1`,
+      channel.checkExchange(EXCHANGE),
+    ]);
+    const db_status = dbResult.status === 'fulfilled' ? 'ok' : 'error';
+    const rabbitmq = mqResult.status === 'fulfilled' ? 'ok' : 'error';
+    const version = process.env['GIT_SHA'] ?? 'unknown';
+    const ok = db_status === 'ok' && rabbitmq === 'ok';
+    return reply.code(ok ? 200 : 503).send({
+      status: ok ? 'ok' : 'error',
+      db: db_status,
+      rabbitmq,
+      version,
+    });
+  });
 
   // Handle order.created → reserve stock
   await consumeEvent<OrderCreatedEvent>(
@@ -36,7 +62,7 @@ async function main() {
     'inventory-order-queue',
     EXCHANGE,
     [ROUTING_KEYS.ORDER_CREATED],
-    async (event, ack, nack) => {
+    async (event, ack) => {
       const log = app.log.child({ correlationId: event.correlationId, orderId: event.data.orderId });
       try {
         const existing = await db.stockReservation.findUnique({
@@ -93,10 +119,11 @@ async function main() {
         log.info({ items: event.data.items.length }, 'stock reserved');
         ack();
       } catch (err) {
-        app.log.error({ err }, 'reservation error');
-        nack(false);
+        log.error({ err }, 'reservation error');
+        throw err;
       }
     },
+    orderCreatedEventSchema,
   );
 
   // Handle payment.completed and payment.failed → confirm or release reservation
@@ -105,7 +132,7 @@ async function main() {
     'inventory-payment-queue',
     EXCHANGE,
     [ROUTING_KEYS.PAYMENT_COMPLETED, ROUTING_KEYS.PAYMENT_FAILED],
-    async (event, ack, nack) => {
+    async (event, ack) => {
       const log = app.log.child({ correlationId: event.correlationId, orderId: event.data.orderId });
       try {
         const reservation = await db.stockReservation.findUnique({
@@ -162,10 +189,11 @@ async function main() {
 
         ack();
       } catch (err) {
-        app.log.error({ err }, 'inventory payment handler error');
-        nack(false);
+        log.error({ err }, 'inventory payment handler error');
+        throw err;
       }
     },
+    paymentEventSchema,
   );
 
   await app.listen({ port: 3002, host: '0.0.0.0' });

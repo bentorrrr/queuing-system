@@ -1,5 +1,5 @@
 import Fastify from 'fastify';
-import { connectRabbitMQ, consumeEvent, EXCHANGE, ROUTING_KEYS } from '@queuing/shared';
+import { connectRabbitMQ, consumeEvent, EXCHANGE, ROUTING_KEYS, baseEventSchema } from '@queuing/shared';
 import type { BaseEvent } from '@queuing/shared';
 
 const RABBITMQ_URL = process.env['RABBITMQ_URL'] ?? 'amqp://localhost';
@@ -25,9 +25,30 @@ async function main() {
     },
   });
 
-  app.get('/health', async () => ({ status: 'ok', service: 'notification-service' }));
+  const { connection, channel } = await connectRabbitMQ(RABBITMQ_URL);
 
-  const { channel } = await connectRabbitMQ(RABBITMQ_URL);
+  connection.on('error', (err) => {
+    app.log.error({ err }, 'RabbitMQ connection error — restarting');
+    process.exit(1);
+  });
+  connection.on('close', () => {
+    app.log.error('RabbitMQ connection closed unexpectedly — restarting');
+    process.exit(1);
+  });
+
+  app.get('/health', async (_, reply) => {
+    const [mqResult] = await Promise.allSettled([
+      channel.checkExchange(EXCHANGE),
+    ]);
+    const rabbitmq = mqResult.status === 'fulfilled' ? 'ok' : 'error';
+    const version = process.env['GIT_SHA'] ?? 'unknown';
+    const ok = rabbitmq === 'ok';
+    return reply.code(ok ? 200 : 503).send({
+      status: ok ? 'ok' : 'error',
+      rabbitmq,
+      version,
+    });
+  });
 
   await consumeEvent<BaseEvent>(
     channel,
@@ -40,7 +61,7 @@ async function main() {
       ROUTING_KEYS.INVENTORY_RESERVED,
       ROUTING_KEYS.INVENTORY_RELEASED,
     ],
-    async (event, ack, nack) => {
+    async (event, ack) => {
       try {
         const message =
           MESSAGES[event.type]?.(event) ?? `Notification for ${event.type}`;
@@ -54,10 +75,11 @@ async function main() {
         );
         ack();
       } catch (err) {
-        app.log.error({ err }, 'notification error');
-        nack(false);
+        app.log.error({ err, correlationId: event.correlationId }, 'notification error');
+        throw err;
       }
     },
+    baseEventSchema,
   );
 
   await app.listen({ port: 3003, host: '0.0.0.0' });

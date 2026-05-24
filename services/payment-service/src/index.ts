@@ -6,6 +6,7 @@ import {
   createEvent,
   EXCHANGE,
   ROUTING_KEYS,
+  orderCreatedEventSchema,
 } from '@queuing/shared';
 import type { OrderCreatedEvent, PaymentCompletedEvent, PaymentFailedEvent } from '@queuing/shared';
 import { db } from './db.js';
@@ -20,16 +21,40 @@ async function main() {
     },
   });
 
-  app.get('/health', async () => ({ status: 'ok', service: 'payment-service' }));
+  const { connection, channel } = await connectRabbitMQ(RABBITMQ_URL);
 
-  const { channel } = await connectRabbitMQ(RABBITMQ_URL);
+  connection.on('error', (err) => {
+    app.log.error({ err }, 'RabbitMQ connection error — restarting');
+    process.exit(1);
+  });
+  connection.on('close', () => {
+    app.log.error('RabbitMQ connection closed unexpectedly — restarting');
+    process.exit(1);
+  });
+
+  app.get('/health', async (_, reply) => {
+    const [dbResult, mqResult] = await Promise.allSettled([
+      db.$queryRaw`SELECT 1`,
+      channel.checkExchange(EXCHANGE),
+    ]);
+    const db_status = dbResult.status === 'fulfilled' ? 'ok' : 'error';
+    const rabbitmq = mqResult.status === 'fulfilled' ? 'ok' : 'error';
+    const version = process.env['GIT_SHA'] ?? 'unknown';
+    const ok = db_status === 'ok' && rabbitmq === 'ok';
+    return reply.code(ok ? 200 : 503).send({
+      status: ok ? 'ok' : 'error',
+      db: db_status,
+      rabbitmq,
+      version,
+    });
+  });
 
   await consumeEvent<OrderCreatedEvent>(
     channel,
     'payment-queue',
     EXCHANGE,
     [ROUTING_KEYS.ORDER_CREATED],
-    async (event, ack, nack) => {
+    async (event, ack) => {
       const log = app.log.child({ correlationId: event.correlationId, orderId: event.data.orderId });
       try {
         // Idempotency check
@@ -90,10 +115,11 @@ async function main() {
 
         ack();
       } catch (err) {
-        app.log.error({ err }, 'payment processing error');
-        nack(false);
+        log.error({ err }, 'payment processing error');
+        throw err;
       }
     },
+    orderCreatedEventSchema,
   );
 
   await app.listen({ port: 3001, host: '0.0.0.0' });

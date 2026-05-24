@@ -1,5 +1,3 @@
-import { v4 as uuidv4 } from 'uuid';
-
 export const EXCHANGE = 'order-events';
 
 export const ROUTING_KEYS = {
@@ -77,7 +75,7 @@ export function createEvent<T extends BaseEvent>(
   return {
     type,
     timestamp: new Date().toISOString(),
-    correlationId: correlationId ?? uuidv4(),
+    correlationId: correlationId ?? crypto.randomUUID(),
     data,
   } as T;
 }

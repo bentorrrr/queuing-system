@@ -73,3 +73,13 @@ export function validateEvent<T>(
   }
   return { success: false, data: null, error: result.error.message };
 }
+
+export const paymentEventSchema = z.union([paymentCompletedSchema, paymentFailedSchema]);
+
+export const baseEventSchema = z.discriminatedUnion('type', [
+  orderCreatedEventSchema,
+  paymentCompletedSchema,
+  paymentFailedSchema,
+  inventoryReservedSchema,
+  inventoryReleasedSchema,
+]);
