@@ -127,6 +127,7 @@ async function main() {
   const shutdown = async () => {
     app.log.info('shutting down payment-service');
     await channel.close();
+    await connection.close();
     await app.close();
     await db.$disconnect();
     process.exit(0);

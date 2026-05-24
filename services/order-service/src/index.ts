@@ -127,6 +127,7 @@ async function main() {
     [ROUTING_KEYS.PAYMENT_COMPLETED]: 'PAID',
     [ROUTING_KEYS.PAYMENT_FAILED]: 'FAILED',
     [ROUTING_KEYS.INVENTORY_RELEASED]: 'FAILED',
+    [ROUTING_KEYS.INVENTORY_FAILED]: 'FAILED',
   };
 
   await consumeEvent<BaseEvent>(
@@ -138,6 +139,7 @@ async function main() {
       ROUTING_KEYS.PAYMENT_FAILED,
       ROUTING_KEYS.INVENTORY_RESERVED,
       ROUTING_KEYS.INVENTORY_RELEASED,
+      ROUTING_KEYS.INVENTORY_FAILED,
     ],
     async (event, ack) => {
       try {
@@ -169,6 +171,7 @@ async function main() {
   const shutdown = async () => {
     app.log.info('shutting down order-service');
     await channel.close();
+    await connection.close();
     await app.close();
     await db.$disconnect();
     process.exit(0);

@@ -6,6 +6,7 @@ export const ROUTING_KEYS = {
   PAYMENT_FAILED: 'payment.failed',
   INVENTORY_RESERVED: 'inventory.reserved',
   INVENTORY_RELEASED: 'inventory.released',
+  INVENTORY_FAILED: 'inventory.failed',
 } as const;
 
 export interface OrderCreatedEvent {
@@ -60,12 +61,23 @@ export interface InventoryReleasedEvent {
   };
 }
 
+export interface InventoryFailedEvent {
+  type: 'inventory.failed';
+  timestamp: string;
+  correlationId: string;
+  data: {
+    orderId: string;
+    reason: string;
+  };
+}
+
 export type BaseEvent =
   | OrderCreatedEvent
   | PaymentCompletedEvent
   | PaymentFailedEvent
   | InventoryReservedEvent
-  | InventoryReleasedEvent;
+  | InventoryReleasedEvent
+  | InventoryFailedEvent;
 
 export function createEvent<T extends BaseEvent>(
   type: T['type'],

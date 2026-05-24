@@ -63,6 +63,16 @@ export const inventoryReleasedSchema = z.object({
   }),
 });
 
+export const inventoryFailedSchema = z.object({
+  type: z.literal('inventory.failed'),
+  timestamp: z.string(),
+  correlationId: z.string(),
+  data: z.object({
+    orderId: z.string(),
+    reason: z.string(),
+  }),
+});
+
 export function validateEvent<T>(
   schema: z.ZodType<T>,
   payload: unknown,
@@ -82,4 +92,5 @@ export const baseEventSchema = z.discriminatedUnion('type', [
   paymentFailedSchema,
   inventoryReservedSchema,
   inventoryReleasedSchema,
+  inventoryFailedSchema,
 ]);
