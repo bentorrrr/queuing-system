@@ -1,5 +1,6 @@
 import { BrowserRouter, NavLink, Route, Routes } from 'react-router-dom';
 import OrderForm from './components/OrderForm';
+import OrderList from './components/OrderList';
 import OrderTracker from './components/OrderTracker';
 import EventTimeline from './components/EventTimeline';
 
@@ -18,6 +19,9 @@ function Nav() {
         <NavLink to="/" end className={linkClass}>
           New Order
         </NavLink>
+        <NavLink to="/orders" className={linkClass}>
+          Orders
+        </NavLink>
         <NavLink to="/timeline" className={linkClass}>
           Event Timeline
         </NavLink>
@@ -34,6 +38,7 @@ export default function App() {
         <main className="px-6 pb-16">
           <Routes>
             <Route path="/" element={<OrderForm />} />
+            <Route path="/orders" element={<OrderList />} />
             <Route path="/orders/:id" element={<OrderTracker />} />
             <Route path="/timeline" element={<EventTimeline />} />
           </Routes>

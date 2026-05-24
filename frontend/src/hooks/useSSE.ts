@@ -15,6 +15,7 @@ const SSE_EVENT_TYPES = [
   'payment.failed',
   'inventory.reserved',
   'inventory.released',
+  'inventory.failed',
   'status_update',
 ] as const;
 
@@ -51,8 +52,14 @@ export function useSSE<T>(url: string): SSEResult<T> {
     }
 
     source.onerror = () => {
-      setStatus('closed');
-      setError(new Error('SSE connection error'));
+      if (source.readyState === EventSource.CLOSED) {
+        setStatus('closed');
+        setError(new Error('SSE connection closed'));
+      } else {
+        // readyState === CONNECTING — browser is already retrying natively
+        setStatus('connecting');
+        setError(null);
+      }
     };
 
     return () => {

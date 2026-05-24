@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { useSSE } from '../hooks/useSSE';
 import type { SSEEvent, OrderStatusValue } from '../types';
@@ -9,6 +10,7 @@ const EVENT_TO_STATUS: Record<string, OrderStatusValue> = {
   'payment.completed': 'PAID',
   'payment.failed': 'FAILED',
   'inventory.released': 'FAILED',
+  'inventory.failed': 'FAILED',
 };
 
 // The three steps in the happy path (FAILED is handled separately)
@@ -34,13 +36,35 @@ function deriveStatus(event: SSEEvent): OrderStatusValue | null {
 
 export default function OrderTracker() {
   const { id } = useParams<{ id: string }>();
+  const [notFound, setNotFound] = useState(false);
+
+  // Check order exists before opening SSE (Rules of Hooks: call useSSE unconditionally)
+  useEffect(() => {
+    fetch(`/orders/${id}`)
+      .then((res) => {
+        if (res.status === 404) setNotFound(true);
+      })
+      .catch(() => {}); // network errors handled by SSE error state
+  }, [id]);
+
   const { events, status, error } = useSSE<SSEEvent>(`/orders/${id}/stream`);
+
+  if (notFound) {
+    return (
+      <div className="max-w-2xl mx-auto mt-12 p-6">
+        <h1 className="text-2xl font-semibold text-gray-800 mb-4">Order not found</h1>
+        <p className="text-sm text-gray-500">No order exists with ID <span className="font-mono">{id}</span>.</p>
+        <a href="/" className="mt-4 inline-block text-blue-600 text-sm hover:underline">Place a new order</a>
+      </div>
+    );
+  }
 
   // Process events chronologically (useSSE prepends, so reverse = oldest first)
   const chronological = [...events].reverse();
 
-  // Derive the latest status and per-step timestamps
+  // Derive the latest status, per-step timestamps, and failure reason
   let currentStatus: OrderStatusValue | null = null;
+  let failureReason: string | null = null;
   const stepTimestamps = new Map<OrderStatusValue, string>();
 
   for (const event of chronological) {
@@ -49,6 +73,9 @@ export default function OrderTracker() {
       currentStatus = s;
       if (!stepTimestamps.has(s)) {
         stepTimestamps.set(s, event.timestamp ?? new Date().toISOString());
+      }
+      if (s === 'FAILED' && event.data?.reason) {
+        failureReason = String(event.data.reason);
       }
     }
   }
@@ -120,8 +147,11 @@ export default function OrderTracker() {
       {isFailed && (
         <div className="mt-8 p-4 bg-red-50 border border-red-200 rounded text-sm text-red-700">
           <strong>Order failed</strong>
+          {failureReason && <span> — {failureReason}</span>}
           {stepTimestamps.get('FAILED') && (
-            <span> — at {new Date(stepTimestamps.get('FAILED')!).toLocaleString()}</span>
+            <span className="block text-xs mt-1 text-red-500">
+              at {new Date(stepTimestamps.get('FAILED')!).toLocaleString()}
+            </span>
           )}
         </div>
       )}
