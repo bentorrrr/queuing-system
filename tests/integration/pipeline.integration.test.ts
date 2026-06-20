@@ -1,5 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { execSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
 import { startRabbitMQ, startPostgres } from '../../packages/shared/src/__tests__/helpers/containers.js';
 import {
   connectRabbitMQ,
@@ -23,7 +25,7 @@ import { PrismaClient as InventoryPrismaClient } from '../../services/inventory-
 import pino from 'pino';
 const log = pino({ level: 'silent' });
 
-const ROOT = '/Users/bentor/Documents/github/queuing-system/.claude/worktrees/agent-a568f67be3228dc77';
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
 /** Poll until condition is true or timeout ms elapses */
 async function poll<T>(
