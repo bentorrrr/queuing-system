@@ -2,14 +2,13 @@ import Fastify from 'fastify';
 import {
   connectRabbitMQ,
   consumeEvent,
-  publishEvent,
-  createEvent,
   EXCHANGE,
   ROUTING_KEYS,
   orderCreatedEventSchema,
 } from '@queuing/shared';
-import type { OrderCreatedEvent, PaymentCompletedEvent, PaymentFailedEvent } from '@queuing/shared';
+import type { OrderCreatedEvent } from '@queuing/shared';
 import { db } from './db.js';
+import { createPaymentHandler } from './handlers.js';
 
 const RABBITMQ_URL = process.env['RABBITMQ_URL'] ?? 'amqp://localhost';
 
@@ -49,76 +48,13 @@ async function main() {
     });
   });
 
+  const paymentHandler = createPaymentHandler({ channel, db, log: app.log });
   await consumeEvent<OrderCreatedEvent>(
     channel,
     'payment-queue',
     EXCHANGE,
     [ROUTING_KEYS.ORDER_CREATED],
-    async (event, ack) => {
-      const log = app.log.child({ correlationId: event.correlationId, orderId: event.data.orderId });
-      try {
-        // Idempotency check
-        const existing = await db.payment.findUnique({ where: { orderId: event.data.orderId } });
-        if (existing) {
-          log.info('payment already processed, skipping');
-          ack();
-          return;
-        }
-
-        log.info('processing payment');
-
-        // Simulate payment processing (800ms)
-        await new Promise((resolve) => setTimeout(resolve, 800));
-
-        // 80% success rate
-        const success = Math.random() < 0.8;
-
-        if (success) {
-          await db.payment.create({
-            data: {
-              orderId: event.data.orderId,
-              amount: event.data.totalAmount,
-              status: 'COMPLETED',
-            },
-          });
-          publishEvent(
-            channel,
-            ROUTING_KEYS.PAYMENT_COMPLETED,
-            createEvent<PaymentCompletedEvent>(
-              'payment.completed',
-              { orderId: event.data.orderId, amount: event.data.totalAmount },
-              event.correlationId,
-            ),
-          );
-          log.info({ amount: event.data.totalAmount }, 'payment completed');
-        } else {
-          const reason = 'Insufficient funds';
-          await db.payment.create({
-            data: {
-              orderId: event.data.orderId,
-              amount: event.data.totalAmount,
-              status: 'FAILED',
-              reason,
-            },
-          });
-          publishEvent(
-            channel,
-            ROUTING_KEYS.PAYMENT_FAILED,
-            createEvent<PaymentFailedEvent>(
-              'payment.failed',
-              { orderId: event.data.orderId, reason },
-              event.correlationId,
-            ),
-          );
-          log.info({ reason }, 'payment failed');
-        }
-
-        ack();
-      } catch (err) {
-        log.error({ err }, 'payment processing error');
-        throw err;
-      }
-    },
+    paymentHandler,
     orderCreatedEventSchema,
   );
 

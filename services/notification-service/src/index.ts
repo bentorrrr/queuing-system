@@ -1,23 +1,9 @@
 import Fastify from 'fastify';
 import { connectRabbitMQ, consumeEvent, EXCHANGE, ROUTING_KEYS, baseEventSchema } from '@queuing/shared';
 import type { BaseEvent } from '@queuing/shared';
+import { createNotificationHandler } from './handlers.js';
 
 const RABBITMQ_URL = process.env['RABBITMQ_URL'] ?? 'amqp://localhost';
-
-const MESSAGES: Record<string, (event: BaseEvent) => string> = {
-  [ROUTING_KEYS.ORDER_CREATED]: (e) =>
-    `Order confirmation email sent to ${(e.data as { customerEmail: string }).customerEmail}`,
-  [ROUTING_KEYS.PAYMENT_COMPLETED]: (e) =>
-    `Payment receipt sent for order ${(e.data as { orderId: string }).orderId}`,
-  [ROUTING_KEYS.PAYMENT_FAILED]: (e) =>
-    `Payment failure notification sent for order ${(e.data as { orderId: string }).orderId}`,
-  [ROUTING_KEYS.INVENTORY_RESERVED]: (e) =>
-    `Stock reservation confirmation for order ${(e.data as { orderId: string }).orderId}`,
-  [ROUTING_KEYS.INVENTORY_RELEASED]: (e) =>
-    `Stock release notification for order ${(e.data as { orderId: string }).orderId}`,
-  [ROUTING_KEYS.INVENTORY_FAILED]: (e) =>
-    `Stock reservation failed for order ${(e.data as { orderId: string }).orderId}`,
-};
 
 async function main() {
   const app = Fastify({
@@ -52,6 +38,7 @@ async function main() {
     });
   });
 
+  const notificationHandler = createNotificationHandler({ log: app.log });
   await consumeEvent<BaseEvent>(
     channel,
     'notification-queue',
@@ -64,24 +51,7 @@ async function main() {
       ROUTING_KEYS.INVENTORY_RELEASED,
       ROUTING_KEYS.INVENTORY_FAILED,
     ],
-    async (event, ack) => {
-      try {
-        const message =
-          MESSAGES[event.type]?.(event) ?? `Notification for ${event.type}`;
-        app.log.info(
-          {
-            correlationId: event.correlationId,
-            orderId: (event.data as { orderId?: string }).orderId,
-            eventType: event.type,
-          },
-          message,
-        );
-        ack();
-      } catch (err) {
-        app.log.error({ err, correlationId: event.correlationId }, 'notification error');
-        throw err;
-      }
-    },
+    notificationHandler,
     baseEventSchema,
   );
 

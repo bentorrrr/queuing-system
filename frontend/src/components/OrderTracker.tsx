@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import { useSSE } from '../hooks/useSSE';
 import type { SSEEvent, OrderStatusValue } from '../types';
+import PageHeader from './ui/PageHeader';
+import ConnectionStatus from './ui/ConnectionStatus';
+import AlertBanner from './ui/AlertBanner';
 
 // Maps backend event types to order statuses — mirrors STATUS_MAP in order-service/src/index.ts
 const EVENT_TO_STATUS: Record<string, OrderStatusValue> = {
@@ -16,15 +19,12 @@ const EVENT_TO_STATUS: Record<string, OrderStatusValue> = {
 // The three steps in the happy path (FAILED is handled separately)
 const STEPS: OrderStatusValue[] = ['PENDING', 'CONFIRMED', 'PAID'];
 
-function stepLabel(step: OrderStatusValue): string {
-  const labels: Record<OrderStatusValue, string> = {
-    PENDING: 'Pending',
-    CONFIRMED: 'Confirmed',
-    PAID: 'Paid',
-    FAILED: 'Failed',
-  };
-  return labels[step];
-}
+const STEP_LABELS: Record<OrderStatusValue, string> = {
+  PENDING: 'pending',
+  CONFIRMED: 'confirmed',
+  PAID: 'paid',
+  FAILED: 'failed',
+};
 
 function deriveStatus(event: SSEEvent): OrderStatusValue | null {
   // status_update events from PATCH /orders/:id/status carry a .status field directly
@@ -51,10 +51,14 @@ export default function OrderTracker() {
 
   if (notFound) {
     return (
-      <div className="max-w-2xl mx-auto mt-12 p-6">
-        <h1 className="text-2xl font-semibold text-gray-800 mb-4">Order not found</h1>
-        <p className="text-sm text-gray-500">No order exists with ID <span className="font-mono">{id}</span>.</p>
-        <a href="/" className="mt-4 inline-block text-blue-600 text-sm hover:underline">Place a new order</a>
+      <div className="max-w-2xl mx-auto mt-14">
+        <PageHeader eyebrow="404" title="Order not found" />
+        <p className="font-mono text-sm text-ink-dim">
+          No order exists with ID <span className="font-mono text-ink">{id}</span>.
+        </p>
+        <Link to="/" className="mt-4 inline-block text-accent text-sm font-mono hover:underline">
+          Place a new order
+        </Link>
       </div>
     );
   }
@@ -84,57 +88,50 @@ export default function OrderTracker() {
   const currentStepIndex = currentStatus ? STEPS.indexOf(currentStatus) : -1;
 
   return (
-    <div className="max-w-2xl mx-auto mt-12 p-6">
-      <h1 className="text-2xl font-semibold text-gray-800 mb-1">Order Tracker</h1>
-      <p className="text-sm text-gray-500 mb-8 font-mono">{id}</p>
+    <div className="max-w-2xl mx-auto mt-14">
+      <PageHeader eyebrow={`GET /orders/${id}/stream`} title="Order Tracker" />
+      <p className="font-mono text-xs text-ink-muted mb-8 -mt-4">{id}</p>
 
-      {/* Connection status badge */}
-      <div className="flex items-center gap-2 mb-8">
-        <span
-          className={`inline-block w-2 h-2 rounded-full ${
-            status === 'open'
-              ? 'bg-green-500'
-              : status === 'connecting'
-                ? 'bg-yellow-400'
-                : 'bg-gray-400'
-          }`}
-        />
-        <span className="text-xs text-gray-500 capitalize">{status}</span>
-        {error && <span className="text-xs text-red-500 ml-2">{error.message}</span>}
+      <div className="mb-8">
+        <ConnectionStatus status={status} error={error} />
       </div>
 
       {/* Step progress bar */}
-      <div className="flex items-start gap-0">
+      <div className="flex items-start gap-0 mb-8">
         {STEPS.map((step, idx) => {
           const done = !isFailed && idx <= currentStepIndex;
+          const isActive = !isFailed && idx === currentStepIndex + 1;
           const ts = stepTimestamps.get(step);
+
+          const nodeClass = done
+            ? 'w-8 h-8 rounded-full flex items-center justify-center text-sm font-bold border-2 shrink-0 bg-success/15 border-success text-success'
+            : isActive
+              ? 'w-8 h-8 rounded-full flex items-center justify-center text-sm font-bold border-2 shrink-0 bg-accent/10 border-accent text-accent animate-accent-glow'
+              : 'w-8 h-8 rounded-full flex items-center justify-center text-sm font-bold border-2 shrink-0 bg-raised border-border text-ink-muted';
+
+          const labelClass = done
+            ? 'font-mono text-xs uppercase tracking-wide mt-2 text-success'
+            : isActive
+              ? 'font-mono text-xs uppercase tracking-wide mt-2 text-accent'
+              : 'font-mono text-xs uppercase tracking-wide mt-2 text-ink-muted';
+
+          const leftConnectorDone = idx > 0 && !isFailed && idx <= currentStepIndex;
+          const rightConnectorDone = idx < STEPS.length - 1 && !isFailed && idx < currentStepIndex;
 
           return (
             <div key={step} className="flex-1 flex flex-col items-center">
               <div className="flex items-center w-full">
-                <div
-                  className={`h-0.5 flex-1 ${idx === 0 ? 'invisible' : done ? 'bg-green-500' : 'bg-gray-200'}`}
-                />
-                <div
-                  className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-bold border-2 shrink-0 ${
-                    done
-                      ? 'bg-green-500 border-green-500 text-white'
-                      : 'bg-white border-gray-300 text-gray-400'
-                  }`}
-                >
+                <div className={`h-0.5 flex-1 ${idx === 0 ? 'invisible' : leftConnectorDone ? 'bg-success' : 'bg-border'}`} />
+                <div className={nodeClass}>
                   {done ? '✓' : idx + 1}
                 </div>
-                <div
-                  className={`h-0.5 flex-1 ${idx === STEPS.length - 1 ? 'invisible' : done && idx < currentStepIndex ? 'bg-green-500' : 'bg-gray-200'}`}
-                />
+                <div className={`h-0.5 flex-1 ${idx === STEPS.length - 1 ? 'invisible' : rightConnectorDone ? 'bg-success' : 'bg-border'}`} />
               </div>
 
-              <p className={`mt-2 text-xs font-medium ${done ? 'text-green-700' : 'text-gray-400'}`}>
-                {stepLabel(step)}
-              </p>
+              <p className={labelClass}>{STEP_LABELS[step]}</p>
 
               {ts && (
-                <p className="text-xs text-gray-400 mt-0.5">
+                <p className="font-mono text-xs text-ink-muted mt-0.5">
                   {new Date(ts).toLocaleTimeString()}
                 </p>
               )}
@@ -145,35 +142,34 @@ export default function OrderTracker() {
 
       {/* FAILED state */}
       {isFailed && (
-        <div className="mt-8 p-4 bg-red-50 border border-red-200 rounded text-sm text-red-700">
-          <strong>Order failed</strong>
-          {failureReason && <span> — {failureReason}</span>}
+        <AlertBanner variant="danger">
+          Order failed{failureReason && ` — ${failureReason}`}
           {stepTimestamps.get('FAILED') && (
-            <span className="block text-xs mt-1 text-red-500">
+            <span className="block text-xs mt-1 opacity-70">
               at {new Date(stepTimestamps.get('FAILED')!).toLocaleString()}
             </span>
           )}
-        </div>
+        </AlertBanner>
       )}
 
       {/* No events yet */}
       {events.length === 0 && status === 'open' && (
-        <p className="mt-8 text-sm text-gray-400 text-center">
+        <p className="font-mono text-sm text-ink-dim text-center py-16">
           Waiting for order updates…
         </p>
       )}
 
-      {/* Raw event log */}
+      {/* Event log */}
       {events.length > 0 && (
         <div className="mt-10">
-          <h2 className="text-sm font-medium text-gray-600 mb-3">Event log</h2>
-          <ul className="space-y-2">
+          <h2 className="font-mono text-xs uppercase tracking-widest text-ink-muted mb-3">Event log</h2>
+          <ul className="space-y-1.5">
             {events.map((ev, i) => (
-              <li key={`${ev.correlationId}-${i}`} className="text-xs font-mono text-gray-500 flex gap-3">
-                <span className="text-gray-300 shrink-0">
+              <li key={`${ev.correlationId}-${i}`} className="flex gap-4 font-mono text-xs animate-event-in">
+                <span className="text-ink-muted shrink-0">
                   {ev.timestamp ? new Date(ev.timestamp).toLocaleTimeString() : '—'}
                 </span>
-                <span>{ev.type}</span>
+                <span className="text-ink">{ev.type}</span>
               </li>
             ))}
           </ul>

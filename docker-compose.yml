@@ -80,6 +80,7 @@ services:
       DATABASE_URL: postgresql://postgres:postgres@postgres:5432/payments_db
       RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
       DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:-}
+      PAYMENT_SUCCESS_RATE: ${PAYMENT_SUCCESS_RATE:-0.8}
     depends_on:
       rabbitmq:
         condition: service_healthy

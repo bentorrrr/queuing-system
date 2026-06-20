@@ -9,6 +9,7 @@ import { ordersPlugin } from './routes/orders.js';
 import { eventsPlugin } from './routes/events.js';
 import { adminPlugin } from './routes/admin.js';
 import { pushToOrder, pushToAll } from './sse.js';
+import { createOrderStatusHandler } from './handlers.js';
 
 const PORT = parseInt(process.env['PORT'] ?? '3000', 10);
 const RABBITMQ_URL = process.env['RABBITMQ_URL'] ?? 'amqp://localhost';
@@ -122,14 +123,7 @@ async function main() {
   });
 
   // Consume status events from other services → update order status + push SSE
-  const STATUS_MAP: Partial<Record<string, import('./generated/prisma/index.js').OrderStatus>> = {
-    [ROUTING_KEYS.INVENTORY_RESERVED]: 'CONFIRMED',
-    [ROUTING_KEYS.PAYMENT_COMPLETED]: 'PAID',
-    [ROUTING_KEYS.PAYMENT_FAILED]: 'FAILED',
-    [ROUTING_KEYS.INVENTORY_RELEASED]: 'FAILED',
-    [ROUTING_KEYS.INVENTORY_FAILED]: 'FAILED',
-  };
-
+  const orderStatusHandler = createOrderStatusHandler({ db, log: app.log, pushToOrder, pushToAll });
   await consumeEvent<BaseEvent>(
     channel,
     'order-service-status-queue',
@@ -141,26 +135,7 @@ async function main() {
       ROUTING_KEYS.INVENTORY_RELEASED,
       ROUTING_KEYS.INVENTORY_FAILED,
     ],
-    async (event, ack) => {
-      try {
-        const orderId = (event.data as { orderId: string }).orderId;
-        const newStatus = STATUS_MAP[event.type];
-
-        if (newStatus) {
-          await db.order.update({
-            where: { id: orderId },
-            data: { status: newStatus },
-          });
-        }
-
-        pushToOrder(orderId, event);
-        pushToAll(event);
-        ack();
-      } catch (err) {
-        app.log.error({ err, correlationId: event.correlationId }, 'status update error');
-        throw err;
-      }
-    },
+    orderStatusHandler,
     baseEventSchema,
   );
 
